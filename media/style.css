@@ -1,0 +1,744 @@
+:root {
+  --split: 50%;
+  --divider-width: 10px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+body {
+  background: var(--vscode-editor-background, #1e1e1e);
+  color: var(--vscode-editor-foreground, #d4d4d4);
+  font-family: var(--vscode-font-family, sans-serif);
+  font-size: var(--vscode-font-size, 13px);
+  line-height: 1.5;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+#app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  min-height: 0;
+}
+
+/* ---------------------------------------------------------------- toolbar */
+
+#toolbar {
+  flex: 0 0 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  background: var(--vscode-editor-background, #1e1e1e);
+  user-select: none;
+}
+
+.toolbar-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.toolbar-mark {
+  position: relative;
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  border: 1px solid var(--vscode-descriptionForeground, #999);
+  border-radius: 3px;
+  opacity: 0.75;
+}
+
+.toolbar-mark::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background: var(--vscode-descriptionForeground, #999);
+}
+
+#doc-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--vscode-descriptionForeground, #999);
+}
+
+.toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 0 0 auto;
+}
+
+.hint {
+  color: var(--vscode-descriptionForeground, #999);
+  font-size: 11px;
+  opacity: 0.75;
+  white-space: nowrap;
+}
+
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--vscode-descriptionForeground, #999);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.toggle input {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--vscode-focusBorder, #007fd4);
+}
+
+#reset-split {
+  height: 20px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 3px;
+  background: var(--vscode-button-secondaryBackground, #3a3d41);
+  color: var(--vscode-button-secondaryForeground, #fff);
+  font-size: 11px;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+#reset-split:hover {
+  background: var(--vscode-button-secondaryHoverBackground, #45494e);
+}
+
+#reset-split:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder, #007fd4);
+  outline-offset: 1px;
+}
+
+@media (max-width: 760px) {
+  .hint {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------------------ split */
+
+#split {
+  flex: 1 1 auto;
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Both representations of the same document fill the window. They are
+   clipped at the preview/source line, which keeps the scroll positions
+   independent from the line position. */
+.pane {
+  position: absolute;
+  inset: 0;
+  min-width: 0;
+  min-height: 0;
+}
+
+#editor-pane {
+  z-index: 1;
+  overflow: hidden;
+  display: flex;
+  background: var(--vscode-editor-background, #1e1e1e);
+  /* Default: source is below the line. */
+  clip-path: inset(var(--split) 0 0 0);
+}
+
+#editor-host {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+}
+
+#preview-pane {
+  z-index: 2;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--vscode-editor-background, #1e1e1e);
+  /* Default: preview is above the line. */
+  clip-path: inset(0 0 calc(100% - var(--split)) 0);
+}
+
+/* Double-clicking the line swaps which representation is above it. */
+#split.swapped #editor-pane {
+  clip-path: inset(0 0 calc(100% - var(--split)) 0);
+}
+
+#split.swapped #preview-pane {
+  clip-path: inset(var(--split) 0 0 0);
+}
+
+/* ---------------------------------------------------------------- divider */
+
+#divider {
+  position: absolute;
+  top: var(--split);
+  left: 0;
+  right: 0;
+  z-index: 5;
+  height: var(--divider-width);
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: row-resize;
+  touch-action: none;
+  user-select: none;
+  background: var(--vscode-editor-background, #1e1e1e);
+  border-top: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+}
+
+/* A taller, invisible hit area than the visible sash. */
+#divider::before {
+  content: "";
+  position: absolute;
+  top: -5px;
+  bottom: -5px;
+  left: 0;
+  right: 0;
+}
+
+#divider:hover,
+#divider:focus-visible,
+body.resizing #divider {
+  background: var(--vscode-sash-hoverBorder, var(--vscode-focusBorder, #007fd4));
+}
+
+#divider:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder, #007fd4);
+  outline-offset: -1px;
+}
+
+.divider-grip {
+  display: flex;
+  flex-direction: row;
+  gap: 3px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: var(--vscode-editor-background, #1e1e1e);
+  pointer-events: none;
+}
+
+.divider-grip span {
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: var(--vscode-descriptionForeground, #999);
+}
+
+body.resizing,
+body.resizing * {
+  cursor: row-resize !important;
+  user-select: none !important;
+}
+
+/* ------------------------------------------------------------ CodeMirror */
+
+#editor-host .CodeMirror {
+  height: 100%;
+  background: var(--vscode-editor-background, #1e1e1e);
+  color: var(--vscode-editor-foreground, #d4d4d4);
+  font-family: var(
+    --vscode-editor-font-family,
+    ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    "Liberation Mono",
+    monospace
+  );
+  font-size: var(--vscode-editor-font-size, 13px);
+  font-weight: var(--vscode-editor-font-weight, normal);
+  line-height: 1.55;
+}
+
+#editor-host .CodeMirror-gutters {
+  background: var(--vscode-editorGutter-background, var(--vscode-editor-background, #1e1e1e));
+  border-right: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
+}
+
+#editor-host .CodeMirror-scrollbar-filler,
+#editor-host .CodeMirror-gutter-filler {
+  background: var(--vscode-editor-background, #1e1e1e);
+}
+
+#editor-host .CodeMirror-linenumber {
+  color: var(--vscode-editorLineNumber-foreground, #858585);
+  padding: 0 8px 0 6px;
+}
+
+#editor-host .CodeMirror-cursor {
+  border-left: 2px solid var(--vscode-editorCursor-foreground, #aeafad);
+}
+
+#editor-host .CodeMirror-selected {
+  background: var(--vscode-editor-inactiveSelectionBackground, rgba(58, 61, 65, 0.6));
+}
+
+#editor-host .CodeMirror-focused .CodeMirror-selected {
+  background: var(--vscode-editor-selectionBackground, #264f78);
+}
+
+#editor-host .CodeMirror-activeline-background {
+  background: var(--vscode-editor-lineHighlightBackground, transparent);
+}
+
+#editor-host .CodeMirror-activeline-gutter .CodeMirror-linenumber {
+  color: var(--vscode-editorLineNumber-activeForeground, #c6c6c6);
+}
+
+#editor-host .CodeMirror-matchingbracket {
+  color: var(--vscode-editorBracketMatch-foreground, #fff) !important;
+  background: var(--vscode-editorBracketMatch-background, rgba(0, 100, 0, 0.5));
+  outline: 1px solid var(--vscode-editorBracketMatch-border, transparent);
+}
+
+#editor-host .CodeMirror-nonmatchingbracket {
+  color: var(--vscode-errorForeground, #f48771) !important;
+}
+
+/* Markdown tokens, mapped to theme-aware VS Code colors. */
+#editor-host .cm-header {
+  color: var(--vscode-textLink-foreground, #3794ff);
+  font-weight: 700;
+}
+
+#editor-host .cm-formatting,
+#editor-host .cm-formatting-header,
+#editor-host .cm-formatting-list,
+#editor-host .cm-formatting-quote {
+  color: var(--vscode-descriptionForeground, #999);
+  font-weight: 400;
+}
+
+#editor-host .cm-link,
+#editor-host .cm-url {
+  color: var(--vscode-textLink-foreground, #3794ff);
+}
+
+#editor-host .cm-comment {
+  color: var(--vscode-textPreformat-foreground, #ce9178);
+}
+
+#editor-host .cm-quote {
+  color: var(--vscode-descriptionForeground, #999);
+  font-style: italic;
+}
+
+#editor-host .cm-variable-2 {
+  color: var(--vscode-textPreformat-foreground, #d7ba7d);
+}
+
+#editor-host .cm-strong {
+  font-weight: 700;
+}
+
+#editor-host .cm-em {
+  font-style: italic;
+}
+
+#editor-host .cm-strikethrough {
+  text-decoration: line-through;
+}
+
+#editor-host .cm-tag {
+  color: var(--vscode-symbolIcon-classForeground, #4ec9b0);
+}
+
+#editor-host .cm-attribute {
+  color: var(--vscode-symbolIcon-propertyForeground, #9cdcfe);
+}
+
+/* --------------------------------------------------------------- preview */
+
+#preview {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  /* The left padding is replaced by main.js so that text starts at the same
+     x position as the editor text after the line-number gutter. */
+  padding: 4px 24px 70px 24px;
+  font-family: var(
+    --vscode-editor-font-family,
+    ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    "Liberation Mono",
+    monospace
+  );
+  font-size: var(--vscode-editor-font-size, 13px);
+  font-weight: var(--vscode-editor-font-weight, normal);
+  line-height: 1.55;
+  overflow-wrap: break-word;
+}
+
+#preview > :first-child {
+  margin-top: 0;
+}
+
+#preview > :last-child {
+  margin-bottom: 0;
+}
+
+#preview h1,
+#preview h2,
+#preview h3,
+#preview h4,
+#preview h5,
+#preview h6 {
+  margin: 1.6em 0 0.6em;
+  font-weight: 600;
+  line-height: 1.55;
+}
+
+#preview h1 {
+  font-size: 2em;
+  padding-bottom: 0.25em;
+  border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+}
+
+#preview h2 {
+  font-size: 1.55em;
+  padding-bottom: 0.2em;
+  border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
+}
+
+#preview h3 {
+  font-size: 1.3em;
+}
+
+#preview h4 {
+  font-size: 1.1em;
+}
+
+#preview h5,
+#preview h6 {
+  font-size: 1em;
+}
+
+#preview p {
+  margin: 0 0 1em;
+}
+
+#preview a {
+  color: var(--vscode-textLink-foreground, #3794ff);
+  text-decoration: none;
+}
+
+#preview a:hover {
+  color: var(--vscode-textLink-activeForeground, #3794ff);
+  text-decoration: underline;
+}
+
+#preview strong {
+  font-weight: 600;
+}
+
+#preview code,
+#preview kbd,
+#preview pre {
+  font-family: var(
+    --vscode-editor-font-family,
+    ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace
+  );
+}
+
+#preview code {
+  padding: 0.15em 0.35em;
+  border-radius: 3px;
+  background: var(--vscode-textCodeBlock-background, rgba(128, 128, 128, 0.17));
+  color: var(--vscode-textPreformat-foreground, inherit);
+  font-size: 1em;
+}
+
+#preview pre {
+  margin: 0 0 1em;
+  padding: 12px 14px;
+  overflow: auto;
+  border-radius: 4px;
+  background: var(--vscode-textCodeBlock-background, rgba(128, 128, 128, 0.17));
+  line-height: 1.55;
+}
+
+#preview pre code {
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  white-space: pre;
+}
+
+#preview blockquote {
+  margin: 0 0 1em;
+  padding: 0.2em 1em;
+  border-left: 4px solid var(--vscode-textBlockQuote-border, #5f5f5f);
+  background: var(--vscode-textBlockQuote-background, transparent);
+  color: var(--vscode-descriptionForeground, inherit);
+}
+
+#preview blockquote > :last-child {
+  margin-bottom: 0.4em;
+}
+
+#preview ul,
+#preview ol {
+  margin: 0 0 1em;
+  padding-left: 2em;
+}
+
+#preview li + li {
+  margin-top: 0.2em;
+}
+
+#preview .task-list-item {
+  list-style: none;
+}
+
+#preview .task-checkbox {
+  margin: 0 0.5em 0.1em -1.35em;
+  vertical-align: middle;
+  accent-color: var(--vscode-focusBorder, #007fd4);
+}
+
+#preview ul ul,
+#preview ul ol,
+#preview ol ul,
+#preview ol ol {
+  margin-bottom: 0;
+}
+
+#preview hr {
+  height: 1px;
+  margin: 1.6em 0;
+  border: 0;
+  background: var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+}
+
+#preview img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 3px;
+}
+
+#preview table {
+  margin: 0 0 1em;
+  border-collapse: collapse;
+  border-spacing: 0;
+  display: block;
+  max-width: 100%;
+  overflow: auto;
+}
+
+#preview th,
+#preview td {
+  padding: 6px 13px;
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+}
+
+#preview th {
+  background: var(--vscode-keybindingTable-headerBackground, rgba(128, 128, 128, 0.12));
+  font-weight: 600;
+}
+
+#preview tr:nth-child(2n) td {
+  background: var(--vscode-keybindingTable-rowsBackground, rgba(128, 128, 128, 0.05));
+}
+
+#preview del {
+  opacity: 0.75;
+}
+
+/* --------------------------------------------------------- GitHub alerts */
+
+#preview .markdown-alert {
+  margin: 0 0 1em;
+  padding: 0.6em 1em;
+  border-left: 4px solid var(--vscode-editorInfo-foreground, #3794ff);
+  background: var(--vscode-textBlockQuote-background, rgba(128, 128, 128, 0.08));
+}
+
+#preview .markdown-alert-title {
+  margin: 0 0 0.35em;
+  font-weight: 600;
+  color: var(--vscode-editorInfo-foreground, #3794ff);
+}
+
+#preview .markdown-alert-tip {
+  border-left-color: #3fb950;
+}
+#preview .markdown-alert-tip .markdown-alert-title {
+  color: #3fb950;
+}
+
+#preview .markdown-alert-important {
+  border-left-color: #a371f7;
+}
+#preview .markdown-alert-important .markdown-alert-title {
+  color: #a371f7;
+}
+
+#preview .markdown-alert-warning {
+  border-left-color: #d29922;
+}
+#preview .markdown-alert-warning .markdown-alert-title {
+  color: #d29922;
+}
+
+#preview .markdown-alert-caution {
+  border-left-color: #f85149;
+}
+#preview .markdown-alert-caution .markdown-alert-title {
+  color: #f85149;
+}
+
+#preview .markdown-alert > :last-child {
+  margin-bottom: 0.25em;
+}
+
+/* --------------------------------------------------------------- footnotes */
+
+#preview .footnotes {
+  margin-top: 1.8em;
+  padding-top: 0.6em;
+  border-top: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  color: var(--vscode-descriptionForeground, inherit);
+}
+
+#preview .footnotes ol {
+  padding-left: 1.5em;
+}
+
+#preview .footnote-ref a,
+#preview .footnote-backref {
+  text-decoration: none;
+}
+
+/* ------------------------------------------------------------- code blocks */
+
+#preview pre code.hljs,
+#preview .hljs {
+  background: transparent;
+}
+
+#preview pre code.hljs {
+  padding: 0;
+}
+
+/* ------------------------------------------------------------------ KaTeX */
+
+#preview .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.2em 0;
+}
+
+/* ---------------------------------------------------------------- Mermaid */
+
+#preview .mermaid {
+  margin: 0 0 1em;
+  overflow-x: auto;
+  text-align: center;
+}
+
+#preview .mermaid svg {
+  max-width: 100%;
+  height: auto;
+}
+
+#preview .mermaid:not(.mermaid-rendered) {
+  text-align: left;
+  white-space: pre-wrap;
+}
+
+#preview .mermaid-error {
+  text-align: left;
+}
+
+#preview .mermaid-error-message {
+  margin-top: 0.5em;
+  color: var(--vscode-errorForeground, #f48771);
+  font-size: 0.9em;
+  white-space: pre-wrap;
+}
+
+/* -------------------------------------------------------------- raw HTML */
+
+#preview details {
+  margin: 0 0 1em;
+}
+
+#preview summary {
+  cursor: pointer;
+}
+
+#preview kbd {
+  padding: 0.1em 0.35em;
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  border-radius: 3px;
+  background: var(--vscode-textCodeBlock-background, rgba(128, 128, 128, 0.17));
+}
+
+#preview sup,
+#preview sub {
+  line-height: 0;
+}
+
+/* --------------------------------------------------------------- scrollbars */
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--vscode-scrollbarSlider-background, rgba(121, 121, 121, 0.4));
+  border-radius: 0;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--vscode-scrollbarSlider-hoverBackground, rgba(100, 100, 100, 0.7));
+}
+
+::-webkit-scrollbar-thumb:active {
+  background: var(--vscode-scrollbarSlider-activeBackground, rgba(191, 191, 191, 0.4));
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
