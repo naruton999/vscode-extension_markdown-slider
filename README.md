@@ -6,7 +6,7 @@ Markdown の同じ文書を 1 つの画面で表示し、画面を横切る 1 �
 
 ## デモ
 
-![スライダーを上下に動かすデモ](https://raw.githubusercontent.com/naruton999/vscode-extension_markdown-slider/main/docs/images/demo.gif)
+![スライダーを上下に動かすデモ](./docs/images/demo.gif)
 
 ## 特徴
 
