@@ -3,3 +3,4 @@ node_modules/
 .DS_Store
 npm-debug.log*
 AGENTS.md
+docs/proposals/01-commit-current-updates.md
