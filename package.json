@@ -3,8 +3,17 @@
   "displayName": "Markdown Slider",
   "description": "A Markdown editor that overlays rendered preview and source in one view, split by a movable line. Drag the line or hold Shift and scroll.",
   "version": "0.1.0",
-  "publisher": "shigeto",
+  "publisher": "naruton999",
+  "author": "naruton999",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/naruton999/vscode-extension_markdown-slider.git"
+  },
+  "bugs": {
+    "url": "https://github.com/naruton999/vscode-extension_markdown-slider/issues"
+  },
+  "homepage": "https://github.com/naruton999/vscode-extension_markdown-slider#readme",
   "engines": {
     "vscode": "^1.104.0"
   },
