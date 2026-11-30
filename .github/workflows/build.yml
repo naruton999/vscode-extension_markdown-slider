@@ -21,6 +21,9 @@ jobs:
       - name: Run tests
         run: npm test
 
+      - name: Prepare output directory
+        run: mkdir -p dist
+
       - name: Package VSIX
         run: npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out dist/markdown-slider.vsix
 
