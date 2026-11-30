@@ -2,5 +2,7 @@ node_modules/
 *.vsix
 .DS_Store
 npm-debug.log*
-AGENTS.md
-docs/proposals/01-commit-current-updates.md
+
+# Exclude local-only files
+/AGENTS.md
+/docs/proposals/
