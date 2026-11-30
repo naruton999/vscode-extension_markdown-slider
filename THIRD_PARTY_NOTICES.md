@@ -35,3 +35,86 @@ Bundled files:
 Bundled file:
 
 - `dist/markdown-it.min.js`
+
+## Mermaid 12.2.0
+
+- Project: https://mermaid.js.org/
+- Source: https://www.npmjs.com/package/mermaid/v/12.2.0
+- License: MIT (see `media/vendor/LICENSE-mermaid`)
+
+Bundled file:
+
+- `dist/mermaid.min.js`
+
+The single-file Mermaid build also bundles ELK. See `media/vendor/LICENSE-elkjs`
+(Eclipse Public License 2.0).
+
+## ELK (bundled inside Mermaid)
+
+- Project: https://github.com/kieler/elkjs
+- Source: https://www.npmjs.com/package/elkjs
+- License: EPL-2.0 (see `media/vendor/LICENSE-elkjs`)
+
+## KaTeX 0.19.1
+
+- Project: https://katex.org/
+- Source: https://www.npmjs.com/package/katex/v/0.19.1
+- License: MIT (see `media/vendor/katex/LICENSE`)
+
+Bundled files:
+
+- `dist/katex.min.js`
+- `dist/katex.min.css`
+- `dist/fonts/*.woff2`
+
+## highlight.js 11.12.0
+
+- Project: https://highlightjs.org/
+- Source: https://www.npmjs.com/package/@highlightjs/cdn-assets/v/11.12.0
+- License: BSD-3-Clause (see `media/vendor/highlightjs/LICENSE`)
+
+Bundled files:
+
+- `highlight.min.js`
+- `styles/github.min.css`
+- `styles/github-dark.min.css`
+
+## markdown-it-footnote 4.0.0
+
+- Project: https://github.com/markdown-it/markdown-it-footnote
+- Source: https://www.npmjs.com/package/markdown-it-footnote/v/4.0.0
+- License: MIT (see `media/vendor/LICENSE-markdown-it-footnote`)
+
+Bundled file:
+
+- `dist/markdown-it-footnote.min.js`
+
+## markdown-it-emoji 3.1.0
+
+- Project: https://github.com/markdown-it/markdown-it-emoji
+- Source: https://www.npmjs.com/package/markdown-it-emoji/v/3.1.0
+- License: MIT (see `media/vendor/LICENSE-markdown-it-emoji`)
+
+Bundled file:
+
+- `dist/markdown-it-emoji.min.js`
+
+## markdown-it-texmath 1.0.0
+
+- Project: https://github.com/goessner/markdown-it-texmath
+- Source: https://www.npmjs.com/package/markdown-it-texmath/v/1.0.0
+- License: MIT (see `media/vendor/LICENSE-markdown-it-texmath`)
+
+Bundled file:
+
+- `texmath.js`
+
+## DOMPurify 3.5.0
+
+- Project: https://github.com/cure53/DOMPurify
+- Source: https://www.npmjs.com/package/dompurify/v/3.5.0
+- License: Apache-2.0 (see `media/vendor/LICENSE-dompurify`)
+
+Bundled file:
+
+- `dist/purify.min.js`

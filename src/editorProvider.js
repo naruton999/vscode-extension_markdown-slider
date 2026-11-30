@@ -67,6 +67,11 @@ class MarkdownSliderEditorProvider {
           path.basename(document.uri.fsPath || document.uri.path) ||
           'Markdown',
         baseUri: getBaseUri(webview, document),
+        mermaidUri: webview
+          .asWebviewUri(
+            vscode.Uri.joinPath(mediaRoot, 'vendor/mermaid.min.js')
+          )
+          .toString(),
         defaultSplit: clampNumber(currentConfig.get('defaultSplit', 50), 0, 100),
         syncScroll: currentConfig.get('syncScroll', true) !== false,
       });
@@ -368,6 +373,9 @@ function getWebviewHtml(webview, mediaRoot, document) {
   <base id="doc-base" href="">
   <title>${title}</title>
   <link rel="stylesheet" href="${asset('vendor/codemirror.css')}">
+  <link rel="stylesheet" href="${asset('vendor/katex/katex.min.css')}">
+  <link id="hljs-light" rel="stylesheet" href="${asset('vendor/highlightjs/styles/github.min.css')}">
+  <link id="hljs-dark" rel="stylesheet" href="${asset('vendor/highlightjs/styles/github-dark.min.css')}" disabled>
   <link rel="stylesheet" href="${asset('style.css')}">
 </head>
 <body>
@@ -428,6 +436,17 @@ function getWebviewHtml(webview, mediaRoot, document) {
   <script nonce="${nonce}" src="${asset('vendor/matchbrackets.js')}"></script>
   <script nonce="${nonce}" src="${asset('vendor/active-line.js')}"></script>
   <script nonce="${nonce}" src="${asset('vendor/markdown-it.min.js')}"></script>
+  <script nonce="${nonce}" src="${asset('vendor/katex/katex.min.js')}"></script>
+  <script nonce="${nonce}" src="${asset('vendor/markdown-it-footnote.min.js')}"></script>
+  <script nonce="${nonce}" src="${asset('vendor/markdown-it-emoji.min.js')}"></script>
+  <script nonce="${nonce}" src="${asset('vendor/markdown-it-texmath.js')}"></script>
+  <script nonce="${nonce}">
+    if (typeof texmath === 'function') {
+      window.texmath = texmath;
+    }
+  </script>
+  <script nonce="${nonce}" src="${asset('vendor/purify.min.js')}"></script>
+  <script nonce="${nonce}" src="${asset('vendor/highlightjs/highlight.min.js')}"></script>
   <script nonce="${nonce}" src="${asset('main.js')}"></script>
 </body>
 </html>`;

@@ -43,6 +43,12 @@
   let lineEntries = [];
   let topEntries = [];
   let lineIndexDirty = true;
+  let mermaidUri = '';
+  let mermaidPromise = null;
+  let mermaidConfiguredTheme = '';
+  let mermaidRenderSequence = 0;
+  let mermaidDiagramId = 0;
+  const mermaidSources = new WeakMap();
 
   const cm = window.CodeMirror(editorHost, {
     value: '',
@@ -81,15 +87,33 @@
     }
   }
 
+  const supportsRawHtml = typeof window.DOMPurify === 'function';
+
   const markdown = window.markdownit({
-    html: false,
+    html: supportsRawHtml,
     linkify: true,
     typographer: true,
     breaks: false,
+    highlight: highlightCode,
   });
+
+  if (typeof window.markdownitFootnote === 'function') {
+    markdown.use(window.markdownitFootnote);
+  }
+  if (typeof window.markdownitEmoji === 'function') {
+    markdown.use(window.markdownitEmoji);
+  }
+  if (typeof window.texmath === 'function') {
+    markdown.use(window.texmath, {
+      engine: window.katex,
+      delimiters: 'dollars',
+      katexOptions: { throwOnError: false, output: 'html' },
+    });
+  }
 
   addHeadingAnchors(markdown);
   addSourceLines(markdown);
+  addMermaidRenderer(markdown);
 
   // ------------------------------------------------------------------ split
 
@@ -657,16 +681,24 @@
     const oldMax = previewPane.scrollHeight - previewPane.clientHeight;
     const ratio = oldMax > 0 ? previewPane.scrollTop / oldMax : 0;
     const anchorLine = previewLineForY(previewPane.scrollTop);
+    let html = '';
 
     try {
-      preview.innerHTML = markdown.render(currentText);
+      html = sanitizeHtml(markdown.render(currentText));
     } catch (error) {
+      html = '';
       preview.textContent = `Could not render this Markdown:\n${
         error instanceof Error ? error.message : String(error)
       }`;
     }
 
-    enhanceTaskLists();
+    if (html) {
+      preview.innerHTML = html;
+      enhanceTaskLists();
+      applyGitHubAlerts();
+      prepareMermaidBlocks();
+    }
+
     markLineIndexDirty();
     ensureLineIndex();
 
@@ -680,6 +712,8 @@
       previewPane.scrollTop = clamp(target, 0, maxScrollTop(previewPane));
       releaseSyncLock();
     }
+
+    void renderMermaidBlocks();
   }
 
   function enhanceTaskLists() {
@@ -844,7 +878,8 @@
 
   /**
    * @param {{ text?: unknown, fileName?: unknown, baseUri?: unknown,
-   *           defaultSplit?: unknown, syncScroll?: unknown }} message
+   *           mermaidUri?: unknown, defaultSplit?: unknown,
+   *           syncScroll?: unknown }} message
    */
   function onInit(message) {
     if (typeof message.fileName === 'string' && message.fileName) {
@@ -854,6 +889,12 @@
     if (typeof message.baseUri === 'string' && message.baseUri) {
       docBase.setAttribute('href', message.baseUri);
     }
+
+    if (typeof message.mermaidUri === 'string') {
+      mermaidUri = message.mermaidUri;
+    }
+
+    updateThemeStyles();
 
     if (
       !hasPersistedSplit &&
@@ -946,6 +987,293 @@
 
   // ------------------------------------------------------------------ helpers
 
+  function highlightCode(code, language) {
+    if (language && window.hljs) {
+      const name = language.split(/\s+/)[0].toLowerCase();
+      if (window.hljs.getLanguage(name)) {
+        try {
+          return window.hljs.highlight(code, {
+            language: name,
+            ignoreIllegals: true,
+          }).value;
+        } catch {
+          // Fall through to escaped plain text.
+        }
+      }
+    }
+
+    return escapeHtml(code);
+  }
+
+  function addMermaidRenderer(md) {
+    const defaultFence =
+      md.renderer.rules.fence ||
+      ((tokens, idx, options, env, self) =>
+        self.renderToken(tokens, idx, options));
+
+    md.renderer.rules.fence = (tokens, idx, options, env, self) => {
+      const token = tokens[idx];
+      const info = (token.info || '').trim().split(/\s+/)[0].toLowerCase();
+
+      if (info !== 'mermaid') {
+        return addHighlightClass(
+          defaultFence(tokens, idx, options, env, self)
+        );
+      }
+
+      const startLine = token.map ? token.map[0] : '';
+      const endLine = token.map ? token.map[1] : '';
+      return `<div class="mermaid" data-line="${startLine}" data-end-line="${endLine}">${escapeHtml(
+        token.content
+      )}</div>\n`;
+    };
+  }
+
+  function addHighlightClass(html) {
+    return html.replace(/<code\b([^>]*)>/, (match, attributes) => {
+      if (/\bclass="/.test(attributes)) {
+        return `<code${attributes.replace(/\bclass="/, 'class="hljs ')}>`;
+      }
+      return `<code class="hljs"${attributes}>`;
+    });
+  }
+
+  function sanitizeHtml(html) {
+    if (!window.DOMPurify) {
+      return html;
+    }
+
+    return window.DOMPurify.sanitize(html, {
+      ADD_ATTR: ['data-line', 'data-end-line', 'style'],
+      ALLOW_DATA_ATTR: true,
+      USE_PROFILES: { html: true, mathMl: true, svg: true },
+      FORBID_TAGS: [
+        'script',
+        'style',
+        'iframe',
+        'object',
+        'embed',
+        'form',
+        'input',
+        'button',
+        'textarea',
+        'select',
+        'base',
+        'link',
+        'meta',
+      ],
+    });
+  }
+
+  function applyGitHubAlerts() {
+    const labels = {
+      note: 'Note',
+      tip: 'Tip',
+      important: 'Important',
+      warning: 'Warning',
+      caution: 'Caution',
+    };
+
+    for (const quote of preview.querySelectorAll('blockquote')) {
+      const first = quote.firstElementChild;
+      if (!first || first.tagName !== 'P') {
+        continue;
+      }
+
+      const walker = document.createTreeWalker(first, NodeFilter.SHOW_TEXT);
+      const textNode = walker.nextNode();
+      if (!textNode) {
+        continue;
+      }
+
+      const match = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*/.exec(
+        textNode.nodeValue || ''
+      );
+      if (!match) {
+        continue;
+      }
+
+      const type = match[1].toLowerCase();
+      textNode.nodeValue = textNode.nodeValue.slice(match[0].length);
+
+      const title = document.createElement('p');
+      title.className = 'markdown-alert-title';
+      title.textContent = labels[type];
+
+      quote.classList.add('markdown-alert', `markdown-alert-${type}`);
+      quote.setAttribute('role', 'note');
+      quote.insertBefore(title, first);
+    }
+  }
+
+  function prepareMermaidBlocks() {
+    for (const node of preview.querySelectorAll('.mermaid')) {
+      if (!mermaidSources.has(node)) {
+        mermaidSources.set(node, node.textContent || '');
+      }
+      node.removeAttribute('data-mermaid-rendered');
+      node.classList.remove('mermaid-rendered', 'mermaid-error');
+    }
+  }
+
+  function isDarkTheme() {
+    const classes = document.body.classList;
+    return (
+      classes.contains('vscode-dark') ||
+      classes.contains('vscode-high-contrast')
+    );
+  }
+
+  function updateThemeStyles() {
+    const dark = isDarkTheme();
+    const lightLink = document.getElementById('hljs-light');
+    const darkLink = document.getElementById('hljs-dark');
+
+    if (lightLink) {
+      lightLink.disabled = dark;
+    }
+    if (darkLink) {
+      darkLink.disabled = !dark;
+    }
+  }
+
+  function loadMermaid() {
+    if (window.mermaid) {
+      return Promise.resolve(window.mermaid);
+    }
+    if (!mermaidUri) {
+      return Promise.reject(new Error('Mermaid source is not configured.'));
+    }
+
+    if (!mermaidPromise) {
+      mermaidPromise = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = mermaidUri;
+        script.async = true;
+        script.onload = () => {
+          if (window.mermaid) {
+            resolve(window.mermaid);
+          } else {
+            reject(new Error('Mermaid did not initialize.'));
+          }
+        };
+        script.onerror = () => reject(new Error('Could not load Mermaid.'));
+        document.head.appendChild(script);
+      });
+    }
+
+    return mermaidPromise;
+  }
+
+  function configureMermaid(mermaid) {
+    const theme = isDarkTheme() ? 'dark' : 'default';
+    if (theme === mermaidConfiguredTheme) {
+      return;
+    }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      securityLevel: 'strict',
+      theme: theme,
+      fontFamily: getComputedStyle(preview).fontFamily,
+    });
+    mermaidConfiguredTheme = theme;
+  }
+
+  function markMermaidError(node, error) {
+    const source = mermaidSources.get(node) || node.textContent || '';
+    node.classList.remove('mermaid-rendered');
+    node.classList.add('mermaid-error');
+    node.textContent = source;
+
+    const message = document.createElement('div');
+    message.className = 'mermaid-error-message';
+    message.textContent = `Mermaid error: ${
+      error instanceof Error ? error.message : String(error)
+    }`;
+    node.appendChild(message);
+    node.setAttribute('data-mermaid-rendered', 'true');
+  }
+
+  async function renderMermaidBlocks() {
+    const nodes = Array.from(
+      preview.querySelectorAll('.mermaid:not([data-mermaid-rendered])')
+    );
+    if (nodes.length === 0) {
+      return;
+    }
+
+    const sequence = ++mermaidRenderSequence;
+    let mermaid;
+
+    try {
+      mermaid = await loadMermaid();
+      if (sequence !== mermaidRenderSequence) {
+        return;
+      }
+      configureMermaid(mermaid);
+    } catch (error) {
+      for (const node of nodes) {
+        if (preview.contains(node)) {
+          markMermaidError(node, error);
+        }
+      }
+      markLineIndexDirty();
+      return;
+    }
+
+    const anchorLine = previewLineForY(previewPane.scrollTop);
+
+    for (const node of nodes) {
+      if (sequence !== mermaidRenderSequence || !preview.contains(node)) {
+        return;
+      }
+
+      const source = mermaidSources.get(node) || node.textContent || '';
+      if (!source.trim()) {
+        node.setAttribute('data-mermaid-rendered', 'true');
+        continue;
+      }
+
+      try {
+        const result = await mermaid.render(
+          `mermaid-diagram-${++mermaidDiagramId}`,
+          source
+        );
+        if (sequence !== mermaidRenderSequence || !preview.contains(node)) {
+          return;
+        }
+
+        node.innerHTML = result.svg;
+        node.classList.add('mermaid-rendered');
+        node.setAttribute('data-mermaid-rendered', 'true');
+      } catch (error) {
+        if (preview.contains(node)) {
+          markMermaidError(node, error);
+        }
+      }
+    }
+
+    markLineIndexDirty();
+    ensureLineIndex();
+    restorePreviewAnchor(anchorLine);
+  }
+
+  function restorePreviewAnchor(anchorLine) {
+    if (anchorLine == null) {
+      return;
+    }
+
+    const target = previewTopForLine(anchorLine);
+    if (target == null) {
+      return;
+    }
+
+    syncLock = true;
+    previewPane.scrollTop = clamp(target, 0, maxScrollTop(previewPane));
+    releaseSyncLock();
+  }
+
   function addHeadingAnchors(md) {
     md.core.ruler.push('heading_anchors', (state) => {
       const used = new Map();
@@ -1013,6 +1341,15 @@
       .replace(/^-|-$/g, '');
   }
 
+  function escapeHtml(value) {
+    return String(value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
   window.addEventListener('resize', () => {
     markLineIndexDirty();
     scheduleEditorRefresh();
@@ -1024,12 +1361,53 @@
     });
   });
 
+  updateThemeStyles();
+
+  if (typeof MutationObserver === 'function') {
+    const themeObserver = new MutationObserver(() => {
+      updateThemeStyles();
+
+      if (!mermaidConfiguredTheme) {
+        return;
+      }
+
+      const nextTheme = isDarkTheme() ? 'dark' : 'default';
+      if (nextTheme === mermaidConfiguredTheme) {
+        return;
+      }
+
+      mermaidConfiguredTheme = '';
+      for (const node of preview.querySelectorAll('.mermaid')) {
+        const source = mermaidSources.get(node);
+        if (source != null) {
+          node.textContent = source;
+        }
+        node.removeAttribute('data-mermaid-rendered');
+        node.classList.remove('mermaid-rendered', 'mermaid-error');
+      }
+
+      void renderMermaidBlocks();
+    });
+    themeObserver.observe(document.body, {
+      attributes: true,
+      attributeFilter: ['class'],
+    });
+  }
+
   preview.addEventListener(
     'load',
     (event) => {
       if (event.target instanceof HTMLImageElement) {
         markLineIndexDirty();
       }
+    },
+    true
+  );
+
+  preview.addEventListener(
+    'toggle',
+    () => {
+      markLineIndexDirty();
     },
     true
   );

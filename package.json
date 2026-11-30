@@ -6,7 +6,7 @@
   "publisher": "shigeto",
   "license": "MIT",
   "engines": {
-    "vscode": "^1.85.0"
+    "vscode": "^1.104.0"
   },
   "categories": [
     "Other"
@@ -16,7 +16,9 @@
     "editor",
     "preview",
     "split",
-    "slider"
+    "slider",
+    "mermaid",
+    "gfm"
   ],
   "activationEvents": [
     "onCustomEditor:markdownSlider.editor",
