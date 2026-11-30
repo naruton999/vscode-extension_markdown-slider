@@ -1,0 +1,110 @@
+{
+  "name": "markdown-slider",
+  "displayName": "Markdown Slider",
+  "description": "A Markdown editor that overlays rendered preview and source in one view, split by a movable line. Drag the line or hold Shift and scroll.",
+  "version": "0.1.0",
+  "publisher": "naruton999",
+  "author": "naruton999",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/naruton999/vscode-extension_markdown-slider.git"
+  },
+  "bugs": {
+    "url": "https://github.com/naruton999/vscode-extension_markdown-slider/issues"
+  },
+  "homepage": "https://github.com/naruton999/vscode-extension_markdown-slider#readme",
+  "engines": {
+    "vscode": "^1.104.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "markdown",
+    "editor",
+    "preview",
+    "split",
+    "slider",
+    "mermaid",
+    "gfm"
+  ],
+  "activationEvents": [
+    "onCustomEditor:markdownSlider.editor",
+    "onCommand:markdownSlider.open",
+    "onCommand:markdownSlider.openToSide"
+  ],
+  "main": "./src/extension.js",
+  "contributes": {
+    "customEditors": [
+      {
+        "viewType": "markdownSlider.editor",
+        "displayName": "Markdown Slider",
+        "selector": [
+          {
+            "filenamePattern": "*.md"
+          },
+          {
+            "filenamePattern": "*.markdown"
+          },
+          {
+            "filenamePattern": "*.mdown"
+          },
+          {
+            "filenamePattern": "*.mkd"
+          }
+        ],
+        "priority": "default"
+      }
+    ],
+    "commands": [
+      {
+        "command": "markdownSlider.open",
+        "title": "Open with Markdown Slider",
+        "category": "Markdown Slider"
+      },
+      {
+        "command": "markdownSlider.openToSide",
+        "title": "Open with Markdown Slider to the Side",
+        "category": "Markdown Slider",
+        "icon": "$(split-horizontal)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "markdownSlider.openToSide",
+          "when": "resourceLangId == markdown && activeCustomEditorId != markdownSlider.editor",
+          "group": "navigation@9"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "markdownSlider.open",
+          "when": "resourceLangId == markdown",
+          "group": "navigation@9"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Markdown Slider",
+      "properties": {
+        "markdownSlider.defaultSplit": {
+          "type": "number",
+          "default": 50,
+          "minimum": 0,
+          "maximum": 100,
+          "markdownDescription": "Initial position of the preview/source line as a percentage from the top of the editor. `50` puts the line in the middle. Moving the line only changes which part is shown as preview or source; it does not scroll the document."
+        },
+        "markdownSlider.syncScroll": {
+          "type": "boolean",
+          "default": true,
+          "description": "Keep the source editor and the preview scrolled to the same relative position."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node test/textEdit.test.js"
+  }
+}
