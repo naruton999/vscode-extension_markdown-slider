@@ -132,6 +132,8 @@ code --install-extension markdown-slider-0.1.0.vsix
 
 このリポジトリを VS Code で開いて `F5` を押しても Extension Development Host が起動します（`.vscode/launch.json` 済み）。
 
+GitHub Actions の **Build VSIX** を手動実行すると、ビルドされた VSIX を artifact から取得できます。push / pull request では自動実行されません。
+
 ## 仕組み
 
 - `CustomTextEditorProvider` で Markdown ファイルを Webview として開きます。
