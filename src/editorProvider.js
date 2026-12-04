@@ -387,39 +387,54 @@ function getWebviewHtml(webview, mediaRoot, document) {
       </div>
       <div class="toolbar-actions">
         <span class="hint">Shift + Scroll to move the line · Double-click to swap</span>
+        <button id="toggle-outline"
+                class="toolbar-button is-active"
+                type="button"
+                aria-controls="outline-pane"
+                aria-expanded="true"
+                title="Show or hide the outline">
+          Outline
+        </button>
         <label class="toggle" title="Keep the editor and preview scrolled together">
           <input id="sync-toggle" type="checkbox" checked>
           <span>Sync scroll</span>
         </label>
-        <button id="reset-split" type="button" title="Reset the slider to 50 / 50">
+        <button id="reset-split" class="toolbar-button" type="button" title="Reset the slider to 50 / 50">
           50 / 50
         </button>
       </div>
     </header>
 
-    <main id="split" style="--split: 50%">
-      <section id="editor-pane" class="pane" aria-label="Markdown source">
-        <div id="editor-host"></div>
-      </section>
+    <main id="workspace">
+      <aside id="outline-pane" aria-label="Outline">
+        <div class="outline-header">Outline</div>
+        <nav id="outline-list" class="outline-list" aria-label="Document headings"></nav>
+      </aside>
 
-      <div id="divider"
-           role="separator"
-           aria-orientation="horizontal"
-           aria-label="Move the preview and source boundary"
-           aria-valuemin="0"
-           aria-valuemax="100"
-           aria-valuenow="50"
-           aria-valuetext="50% from top"
-           tabindex="0"
-           title="Drag to move the preview/source line · Shift + Scroll · Double-click to swap">
-        <div class="divider-grip" aria-hidden="true">
-          <span></span><span></span><span></span>
+      <div id="split" style="--split: 50%">
+        <section id="editor-pane" class="pane" aria-label="Markdown source">
+          <div id="editor-host"></div>
+        </section>
+
+        <div id="divider"
+             role="separator"
+             aria-orientation="horizontal"
+             aria-label="Move the preview and source boundary"
+             aria-valuemin="0"
+             aria-valuemax="100"
+             aria-valuenow="50"
+             aria-valuetext="50% from top"
+             tabindex="0"
+             title="Drag to move the preview/source line · Shift + Scroll · Double-click to swap">
+          <div class="divider-grip" aria-hidden="true">
+            <span></span><span></span><span></span>
+          </div>
         </div>
-      </div>
 
-      <section id="preview-pane" class="pane" aria-label="Markdown preview">
-        <article id="preview" class="markdown-body"></article>
-      </section>
+        <section id="preview-pane" class="pane" aria-label="Markdown preview">
+          <article id="preview" class="markdown-body"></article>
+        </section>
+      </div>
     </main>
   </div>
 
@@ -447,6 +462,7 @@ function getWebviewHtml(webview, mediaRoot, document) {
   </script>
   <script nonce="${nonce}" src="${asset('vendor/purify.min.js')}"></script>
   <script nonce="${nonce}" src="${asset('vendor/highlightjs/highlight.min.js')}"></script>
+  <script nonce="${nonce}" src="${asset('scrollSync.js')}"></script>
   <script nonce="${nonce}" src="${asset('main.js')}"></script>
 </body>
 </html>`;
