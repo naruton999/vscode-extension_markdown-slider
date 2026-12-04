@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.0
+
+- Added a heading outline panel on the left side of the editor.
+- Outline entries are links; clicking one scrolls the preview and source to the heading and moves the source cursor to its line.
+- The current heading is highlighted while scrolling.
+- The outline can be toggled from the toolbar, and its visibility is remembered per editor.
+- Scroll synchronization now aligns the source and preview at the divider line instead of each pane's hidden top edge, so tables, Mermaid diagrams and images stay aligned where the two views meet.
+- Nested source anchors (table rows, list items) and non-uniform block heights are handled without the preview jumping backwards.
+- The preview is re-anchored after images, fonts and Mermaid diagrams change the layout.
+- The very start and end of the document stay visible when scrolling to either edge.
+- Mermaid initialization now accepts both the direct API and module-namespace exports, so diagrams render when `window.mermaid` is not the API object itself.
+
 ## 0.1.0
 
 - Initial release.

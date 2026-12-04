@@ -2,7 +2,7 @@
   "name": "markdown-slider",
   "displayName": "Markdown Slider",
   "description": "A Markdown editor that overlays rendered preview and source in one view, split by a movable line. Drag the line or hold Shift and scroll.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "naruton999",
   "author": "naruton999",
   "license": "MIT",
@@ -105,6 +105,6 @@
     }
   },
   "scripts": {
-    "test": "node test/textEdit.test.js"
+    "test": "node test/textEdit.test.js && node test/scrollSync.test.js"
   }
 }
