@@ -105,6 +105,6 @@
     }
   },
   "scripts": {
-    "test": "node test/textEdit.test.js"
+    "test": "node test/textEdit.test.js && node test/scrollSync.test.js"
   }
 }

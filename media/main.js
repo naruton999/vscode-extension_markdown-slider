@@ -2,6 +2,7 @@
   'use strict';
 
   const vscode = acquireVsCodeApi();
+  const scrollSync = window.MarkdownSliderScrollSync || null;
   const persisted = vscode.getState() || {};
   const hasPersistedSplit =
     typeof persisted.split === 'number' && Number.isFinite(persisted.split);
@@ -17,15 +18,23 @@
   const syncToggle = document.getElementById('sync-toggle');
   const docName = document.getElementById('doc-name');
   const docBase = document.getElementById('doc-base');
+  const outlinePane = document.getElementById('outline-pane');
+  const outlineList = document.getElementById('outline-list');
+  const toggleOutlineButton = document.getElementById('toggle-outline');
 
   const MIN_SPLIT = 0;
   const MAX_SPLIT = 100;
   const DEFAULT_SPLIT = 50;
+  const OUTLINE_INDENT_STEP = 7;
 
   let split = hasPersistedSplit
     ? clamp(persisted.split, MIN_SPLIT, MAX_SPLIT)
     : DEFAULT_SPLIT;
   let syncScroll = hasPersistedSync ? persisted.syncScroll : true;
+  let outlineVisible =
+    typeof persisted.outlineVisible === 'boolean'
+      ? persisted.outlineVisible
+      : true;
   let swapped = persisted.swapped === true;
   let initialized = false;
   let currentText = '';
@@ -40,9 +49,15 @@
   let dragMoved = false;
   let lastClickAt = 0;
   let syncLock = false;
-  let lineEntries = [];
-  let topEntries = [];
+  let scrollIndex = null;
   let lineIndexDirty = true;
+  let scrollSequence = 0;
+  let lastPreviewSeamLine = null;
+  let layoutResyncFrame = 0;
+  let outlineHeadings = [];
+  let activeOutlineId = '';
+  let outlineFrame = 0;
+  let activeScrollSource = 'preview';
   let mermaidUri = '';
   let mermaidPromise = null;
   let mermaidConfiguredTheme = '';
@@ -85,6 +100,13 @@
       const gutterObserver = new ResizeObserver(updateTextAlignment);
       gutterObserver.observe(gutter);
     }
+
+    const previewObserver = new ResizeObserver(() => {
+      if (initialized) {
+        scheduleLayoutResync();
+      }
+    });
+    previewObserver.observe(preview);
   }
 
   const supportsRawHtml = typeof window.DOMPurify === 'function';
@@ -119,6 +141,7 @@
 
   applySplitUi();
   applySwapUi();
+  applyOutlineUi(false);
   syncToggle.checked = syncScroll;
 
   /**
@@ -141,10 +164,27 @@
     splitElement.classList.toggle('swapped', swapped);
   }
 
+  /**
+   * @param {boolean} persist
+   */
+  function applyOutlineUi(persist) {
+    outlinePane.hidden = !outlineVisible;
+    toggleOutlineButton.classList.toggle('is-active', outlineVisible);
+    toggleOutlineButton.setAttribute(
+      'aria-expanded',
+      outlineVisible ? 'true' : 'false'
+    );
+
+    if (persist) {
+      saveStateSoon();
+    }
+  }
+
   function toggleSwap() {
     swapped = !swapped;
     applySwapUi();
     saveStateNow();
+    scheduleOutlineActive();
   }
 
   /**
@@ -222,6 +262,7 @@
       split: split,
       syncScroll: syncScroll,
       swapped: swapped,
+      outlineVisible: outlineVisible,
     });
   }
 
@@ -317,6 +358,27 @@
     divider.focus({ preventScroll: true });
   });
 
+  toggleOutlineButton.addEventListener('click', toggleOutline);
+
+  outlineList.addEventListener('click', (event) => {
+    const link =
+      event.target instanceof Element
+        ? event.target.closest('a[data-outline-id]')
+        : null;
+
+    if (!link || !outlineList.contains(link)) {
+      return;
+    }
+
+    event.preventDefault();
+    const id = link.getAttribute('data-outline-id') || '';
+    const line = Number.parseInt(
+      link.getAttribute('data-outline-line') || '',
+      10
+    );
+    jumpToOutline(id, Number.isFinite(line) ? line : 0);
+  });
+
   divider.addEventListener('keydown', (event) => {
     const step = event.shiftKey ? 10 : 2;
     let handled = true;
@@ -396,15 +458,171 @@
 
   // ------------------------------------------------------------ scroll sync
   //
-  // Proportional scrolling drifts because headings, images and code blocks
-  // have very different heights in source and preview. Instead, the renderer
-  // tags blocks with their source line and both directions map the top visible
-  // line to the matching preview element.
+  // The preview and source are stacked and clipped at the divider, so both
+  // panes share the same visible boundary. Synchronize the line at that
+  // boundary rather than the (hidden) top edge of each pane.
 
-  cm.on('scroll', syncEditorToPreview);
-  previewPane.addEventListener('scroll', syncPreviewToEditor, {
-    passive: true,
+  cm.on('scroll', () => {
+    if (!syncLock) {
+      activeScrollSource = 'editor';
+      scrollSequence += 1;
+    }
+    syncEditorToPreview();
+    scheduleOutlineActive();
   });
+
+  previewPane.addEventListener(
+    'scroll',
+    () => {
+      if (!syncLock) {
+        activeScrollSource = 'preview';
+        scrollSequence += 1;
+      }
+      syncPreviewToEditor();
+      scheduleOutlineActive();
+    },
+    { passive: true }
+  );
+
+  function splitPixels() {
+    const height = splitElement.clientHeight;
+    if (height <= 0) {
+      return 0;
+    }
+    return clamp(divider.offsetTop, 0, height);
+  }
+
+  function previewVisibleTop() {
+    return swapped ? splitPixels() : 0;
+  }
+
+  function editorVisibleTop() {
+    return swapped ? 0 : splitPixels();
+  }
+
+  function previewVisibleHeight() {
+    const height = splitElement.clientHeight;
+    return swapped
+      ? Math.max(0, height - splitPixels())
+      : Math.max(0, splitPixels());
+  }
+
+  function editorVisibleHeight() {
+    const height = splitElement.clientHeight;
+    return swapped
+      ? Math.max(0, splitPixels())
+      : Math.max(0, height - splitPixels());
+  }
+
+  function previewScrollForSeamLine(line) {
+    const target = previewTopForLine(line);
+    return target == null ? null : target - splitPixels();
+  }
+
+  function editorScrollForSeamLine(line) {
+    return editorTopForLine(line) - splitPixels();
+  }
+
+  function previewScrollTargetForSeam(line, useEdgeBlend) {
+    const target = previewScrollForSeamLine(line);
+    if (target == null) {
+      return null;
+    }
+
+    const maximum = maxScrollTop(previewPane);
+    const shouldBlend =
+      useEdgeBlend !== false && syncScroll && scrollSync;
+    const value = shouldBlend
+      ? scrollSync.blendFromEdge(
+          target,
+          cmScroller.scrollTop,
+          maxScrollTop(cmScroller),
+          previewVisibleHeight(),
+          0,
+          maximum
+        )
+      : target;
+
+    return clamp(value, 0, maximum);
+  }
+
+  function restorePreviewSeam(line, useEdgeBlend) {
+    const target = previewScrollTargetForSeam(line, useEdgeBlend);
+    if (target == null) {
+      return;
+    }
+
+    syncLock = true;
+    previewPane.scrollTop = target;
+    lastPreviewSeamLine = previewLineForY(target + splitPixels());
+    releaseSyncLock();
+  }
+
+  function restoreSeam(line) {
+    if (line == null) {
+      return;
+    }
+
+    const editorMax = maxScrollTop(cmScroller);
+    let editorTarget = editorScrollForSeamLine(line);
+
+    if (syncScroll && scrollSync) {
+      editorTarget = scrollSync.blendFromEdge(
+        editorTarget,
+        cmScroller.scrollTop,
+        editorMax,
+        editorVisibleHeight(),
+        0,
+        editorMax
+      );
+    }
+
+    syncLock = true;
+    cm.scrollTo(null, clamp(editorTarget, 0, editorMax));
+
+    const previewTarget = previewScrollTargetForSeam(line);
+    if (previewTarget != null) {
+      previewPane.scrollTop = previewTarget;
+      lastPreviewSeamLine = previewLineForY(
+        previewTarget + splitPixels()
+      );
+    }
+
+    releaseSyncLock();
+  }
+
+  function scheduleLayoutResync() {
+    if (!initialized || layoutResyncFrame) {
+      return;
+    }
+
+    layoutResyncFrame = window.requestAnimationFrame(() => {
+      layoutResyncFrame = 0;
+
+      if (!initialized) {
+        return;
+      }
+
+      markLineIndexDirty();
+
+      if (!syncScroll) {
+        return;
+      }
+
+      if (activeScrollSource === 'preview') {
+        const line =
+          lastPreviewSeamLine ??
+          previewLineForY(previewPane.scrollTop + splitPixels());
+        restorePreviewSeam(line, false);
+      } else {
+        restorePreviewSeam(
+          editorLineAtY(cmScroller.scrollTop + splitPixels())
+        );
+      }
+
+      scheduleOutlineActive();
+    });
+  }
 
   function syncEditorToPreview() {
     if (!initialized || !syncScroll || syncLock) {
@@ -414,8 +632,8 @@
       return;
     }
 
-    const line = getEditorTopLine();
-    let target = previewTopForLine(line);
+    const line = editorLineAtY(cmScroller.scrollTop + splitPixels());
+    let target = previewScrollForSeamLine(line);
 
     if (target == null) {
       target = proportionalTarget(cmScroller, previewPane);
@@ -424,14 +642,30 @@
       return;
     }
 
-    const clamped = clamp(target, 0, maxScrollTop(previewPane));
-    if (Math.abs(previewPane.scrollTop - clamped) < 1) {
-      return;
+    const maximum = maxScrollTop(previewPane);
+    const value =
+      scrollSync && target != null
+        ? scrollSync.blendFromEdge(
+            target,
+            cmScroller.scrollTop,
+            maxScrollTop(cmScroller),
+            previewVisibleHeight(),
+            0,
+            maximum
+          )
+        : target;
+
+    const clamped = clamp(value, 0, maximum);
+    if (Math.abs(previewPane.scrollTop - clamped) >= 1) {
+      syncLock = true;
+      previewPane.scrollTop = clamped;
+      releaseSyncLock();
     }
 
-    syncLock = true;
-    previewPane.scrollTop = clamped;
-    releaseSyncLock();
+    const seam = previewLineForY(previewPane.scrollTop + splitPixels());
+    if (seam != null) {
+      lastPreviewSeamLine = seam;
+    }
   }
 
   function syncPreviewToEditor() {
@@ -442,16 +676,32 @@
       return;
     }
 
-    const line = previewLineForY(previewPane.scrollTop);
+    const line = previewLineForY(previewPane.scrollTop + splitPixels());
     let target;
+
+    if (line != null) {
+      lastPreviewSeamLine = line;
+    }
 
     if (line == null) {
       target = proportionalTarget(previewPane, cmScroller) || 0;
     } else {
-      target = editorTopForLine(line);
+      target = editorScrollForSeamLine(line);
     }
 
-    const clamped = clamp(target, 0, maxScrollTop(cmScroller));
+    const maximum = maxScrollTop(cmScroller);
+    const value = scrollSync
+      ? scrollSync.blendFromEdge(
+          target,
+          previewPane.scrollTop,
+          maxScrollTop(previewPane),
+          editorVisibleHeight(),
+          0,
+          maximum
+        )
+      : target;
+
+    const clamped = clamp(value, 0, maximum);
     if (Math.abs(cmScroller.scrollTop - clamped) < 1) {
       return;
     }
@@ -483,14 +733,19 @@
     return ratio * maxScrollTop(target);
   }
 
-  function getEditorTopLine() {
-    const scrollTop = cmScroller.scrollTop;
-    const line = cm.lineAtHeight(scrollTop, 'local');
+  /**
+   * @param {number} y
+   * @returns {number}
+   */
+  function editorLineAtY(y) {
+    const scrollInfo = cm.getScrollInfo();
+    const maximum = Math.max(0, scrollInfo.height - 1);
+    const position = clamp(y, 0, maximum);
+    const line = cm.lineAtHeight(position, 'local');
     const top = cm.heightAtLine(line, 'local');
     const nextTop = cm.heightAtLine(line + 1, 'local');
     const height = nextTop - top;
-    const fraction =
-      height > 0 ? clamp((scrollTop - top) / height, 0, 1) : 0;
+    const fraction = height > 0 ? clamp((position - top) / height, 0, 1) : 0;
 
     return line + fraction;
   }
@@ -512,6 +767,18 @@
 
   function markLineIndexDirty() {
     lineIndexDirty = true;
+  }
+
+  function elementDepth(node) {
+    let depth = 0;
+    let current = node;
+
+    while (current && current !== preview) {
+      depth += 1;
+      current = current.parentElement;
+    }
+
+    return depth;
   }
 
   function ensureLineIndex() {
@@ -543,121 +810,32 @@
         endLine: Number.isFinite(endLine) && endLine > line ? endLine : line + 1,
         top: rect.top - paneRect.top + scrollTop,
         height: rect.height,
+        depth: elementDepth(node),
       });
     }
 
-    entries.sort((a, b) => a.line - b.line || a.top - b.top);
-    lineEntries = entries;
-    topEntries = entries
-      .slice()
-      .sort((a, b) => a.top - b.top || a.line - b.line);
+    scrollIndex = scrollSync ? scrollSync.buildIndex(entries) : null;
     lineIndexDirty = false;
   }
 
   function previewTopForLine(targetLine) {
     ensureLineIndex();
-    if (lineEntries.length === 0) {
+
+    if (!scrollIndex || !scrollSync) {
       return null;
     }
 
-    const target = Math.max(0, targetLine);
-    let low = 0;
-    let high = lineEntries.length - 1;
-    let position = -1;
-
-    while (low <= high) {
-      const middle = (low + high) >> 1;
-      if (lineEntries[middle].line <= target) {
-        position = middle;
-        low = middle + 1;
-      } else {
-        high = middle - 1;
-      }
-    }
-
-    if (position < 0) {
-      const first = lineEntries[0];
-      if (first.line <= 0) {
-        return first.top;
-      }
-      return clamp(target / first.line, 0, 1) * first.top;
-    }
-
-    const entry = lineEntries[position];
-    const next = lineEntries[position + 1];
-    const endLine = Math.max(entry.line + 1, entry.endLine);
-
-    if (target < endLine) {
-      const fraction = clamp(
-        (target - entry.line) / (endLine - entry.line),
-        0,
-        1
-      );
-      return entry.top + fraction * entry.height;
-    }
-
-    const bottom = entry.top + entry.height;
-    if (!next) {
-      return bottom;
-    }
-
-    if (next.line > endLine) {
-      const fraction = clamp((target - endLine) / (next.line - endLine), 0, 1);
-      return bottom + fraction * Math.max(0, next.top - bottom);
-    }
-
-    return next.top;
+    return scrollSync.topForLine(scrollIndex, targetLine);
   }
 
   function previewLineForY(y) {
     ensureLineIndex();
-    if (topEntries.length === 0) {
+
+    if (!scrollIndex || !scrollSync) {
       return null;
     }
 
-    let low = 0;
-    let high = topEntries.length - 1;
-    let position = -1;
-
-    while (low <= high) {
-      const middle = (low + high) >> 1;
-      if (topEntries[middle].top <= y + 1) {
-        position = middle;
-        low = middle + 1;
-      } else {
-        high = middle - 1;
-      }
-    }
-
-    if (position < 0) {
-      const first = topEntries[0];
-      if (first.top <= 0) {
-        return first.line;
-      }
-      return clamp(y / first.top, 0, 1) * first.line;
-    }
-
-    const entry = topEntries[position];
-    const next = topEntries[position + 1];
-    const endLine = Math.max(entry.line + 1, entry.endLine);
-    const bottom = entry.top + entry.height;
-
-    if (y <= bottom || entry.height <= 0) {
-      const fraction =
-        entry.height > 0 ? clamp((y - entry.top) / entry.height, 0, 1) : 0;
-      return entry.line + fraction * (endLine - entry.line);
-    }
-
-    if (!next) {
-      return endLine;
-    }
-
-    if (next.top > bottom) {
-      const fraction = clamp((y - bottom) / (next.top - bottom), 0, 1);
-      return endLine + fraction * Math.max(0, next.line - endLine);
-    }
-
-    return next.line;
+    return scrollSync.lineForY(scrollIndex, y);
   }
 
   // --------------------------------------------------------------- rendering
@@ -680,13 +858,16 @@
   function renderPreview() {
     const oldMax = previewPane.scrollHeight - previewPane.clientHeight;
     const ratio = oldMax > 0 ? previewPane.scrollTop / oldMax : 0;
-    const anchorLine = previewLineForY(previewPane.scrollTop);
+    const previewAnchor = previewLineForY(
+      previewPane.scrollTop + splitPixels()
+    );
     let html = '';
 
     try {
       html = sanitizeHtml(markdown.render(currentText));
     } catch (error) {
       html = '';
+      outlineHeadings = [];
       preview.textContent = `Could not render this Markdown:\n${
         error instanceof Error ? error.message : String(error)
       }`;
@@ -699,20 +880,30 @@
       prepareMermaidBlocks();
     }
 
+    renderOutline();
+
     markLineIndexDirty();
     ensureLineIndex();
 
-    let target = anchorLine == null ? null : previewTopForLine(anchorLine);
-    if (target == null && ratio > 0) {
-      target = ratio * maxScrollTop(previewPane);
-    }
+    const editorAnchor = initialized
+      ? editorLineAtY(cmScroller.scrollTop + splitPixels())
+      : null;
+    const usePreviewAnchor =
+      !syncScroll ||
+      (initialized &&
+        activeScrollSource === 'preview' &&
+        previewAnchor != null);
+    const anchorLine = usePreviewAnchor ? previewAnchor : editorAnchor;
 
-    if (target != null) {
+    if (anchorLine != null) {
+      restorePreviewSeam(anchorLine, !usePreviewAnchor);
+    } else if (ratio > 0) {
       syncLock = true;
-      previewPane.scrollTop = clamp(target, 0, maxScrollTop(previewPane));
+      previewPane.scrollTop = ratio * maxScrollTop(previewPane);
       releaseSyncLock();
     }
 
+    scheduleOutlineActive();
     void renderMermaidBlocks();
   }
 
@@ -769,12 +960,7 @@
         // Keep the raw fragment when it is not valid percent-encoding.
       }
 
-      const target =
-        window.CSS && typeof window.CSS.escape === 'function'
-          ? preview.querySelector(`#${window.CSS.escape(id)}`)
-          : Array.from(preview.querySelectorAll('[id]')).find(
-              (element) => element.id === id
-            );
+      const target = findPreviewById(id);
       if (target) {
         target.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
@@ -910,6 +1096,7 @@
 
     applySplitUi();
     applySwapUi();
+    applyOutlineUi(false);
     syncToggle.checked = syncScroll;
 
     currentText = typeof message.text === 'string' ? message.text : '';
@@ -924,6 +1111,7 @@
     window.requestAnimationFrame(() => {
       cm.refresh();
       updateTextAlignment();
+      scheduleOutlineActive();
       cm.focus();
     });
   }
@@ -1204,6 +1392,11 @@
     }
 
     const sequence = ++mermaidRenderSequence;
+    const anchorSequence = scrollSequence;
+    const anchorLine =
+      initialized && syncScroll
+        ? currentSeamAnchor()
+        : previewLineForY(previewPane.scrollTop + splitPixels());
     let mermaid;
 
     try {
@@ -1219,10 +1412,13 @@
         }
       }
       markLineIndexDirty();
+      ensureLineIndex();
+      restorePreviewSeam(
+        mermaidAnchor(anchorSequence, anchorLine),
+        activeScrollSource !== 'preview'
+      );
       return;
     }
-
-    const anchorLine = previewLineForY(previewPane.scrollTop);
 
     for (const node of nodes) {
       if (sequence !== mermaidRenderSequence || !preview.contains(node)) {
@@ -1256,27 +1452,42 @@
 
     markLineIndexDirty();
     ensureLineIndex();
-    restorePreviewAnchor(anchorLine);
+    restorePreviewSeam(
+      mermaidAnchor(anchorSequence, anchorLine),
+      activeScrollSource !== 'preview'
+    );
+    scheduleOutlineActive();
   }
 
-  function restorePreviewAnchor(anchorLine) {
-    if (anchorLine == null) {
-      return;
+  function mermaidAnchor(sequenceAtStart, fallback) {
+    if (scrollSequence === sequenceAtStart) {
+      return fallback;
     }
 
-    const target = previewTopForLine(anchorLine);
-    if (target == null) {
-      return;
+    if (initialized && syncScroll) {
+      return currentSeamAnchor();
     }
 
-    syncLock = true;
-    previewPane.scrollTop = clamp(target, 0, maxScrollTop(previewPane));
-    releaseSyncLock();
+    return previewLineForY(previewPane.scrollTop + splitPixels());
+  }
+
+  function currentSeamAnchor() {
+    if (activeScrollSource === 'preview') {
+      const line = previewLineForY(
+        previewPane.scrollTop + splitPixels()
+      );
+      if (line != null) {
+        return line;
+      }
+    }
+
+    return editorLineAtY(cmScroller.scrollTop + splitPixels());
   }
 
   function addHeadingAnchors(md) {
     md.core.ruler.push('heading_anchors', (state) => {
       const used = new Map();
+      const headings = [];
 
       for (let index = 0; index < state.tokens.length; index++) {
         const token = state.tokens[index];
@@ -1296,8 +1507,327 @@
 
         const count = used.get(base) || 0;
         used.set(base, count + 1);
-        token.attrSet('id', count === 0 ? base : `${base}-${count}`);
+
+        const id = count === 0 ? base : `${base}-${count}`;
+        token.attrSet('id', id);
+
+        const level = Number.parseInt(token.tag.slice(1), 10);
+        headings.push({
+          id: id,
+          level: Number.isFinite(level) ? level : 1,
+          text: inlineText(inline) || base,
+          line:
+            token.map && Number.isFinite(token.map[0]) ? token.map[0] : 0,
+        });
       }
+
+      outlineHeadings = headings;
+    });
+  }
+
+  /**
+   * Plain text of an inline token, used for the outline label.
+   *
+   * @param {import('markdown-it/lib/token')} inline
+   * @returns {string}
+   */
+  function inlineText(inline) {
+    let result = '';
+
+    const visit = (tokens) => {
+      for (const token of tokens || []) {
+        switch (token.type) {
+          case 'text':
+          case 'code_inline':
+          case 'emoji':
+          case 'image':
+            result += token.content || '';
+            break;
+          case 'softbreak':
+          case 'hardbreak':
+            result += ' ';
+            break;
+          case 'html_inline':
+            result += String(token.content || '').replace(/<[^>]*>/g, '');
+            break;
+          default:
+            if (token.children) {
+              visit(token.children);
+            }
+        }
+      }
+    };
+
+    visit(inline.children);
+
+    const text = result.replace(/\s+/g, ' ').trim();
+    return text || String(inline.content || '').replace(/[`*_~]/g, '').trim();
+  }
+
+  // ------------------------------------------------------------------ outline
+
+  function renderOutline() {
+    if (
+      activeOutlineId &&
+      !outlineHeadings.some((heading) => heading.id === activeOutlineId)
+    ) {
+      activeOutlineId = '';
+    }
+
+    const scrollTop = outlineList.scrollTop;
+    const fragment = document.createDocumentFragment();
+
+    for (const heading of outlineHeadings) {
+      const link = document.createElement('a');
+      link.className = 'outline-link';
+      link.href = `#${heading.id}`;
+      link.setAttribute('data-outline-id', heading.id);
+      link.setAttribute('data-outline-line', String(heading.line));
+      link.style.setProperty(
+        '--outline-indent',
+        `${Math.max(0, heading.level - 1) * OUTLINE_INDENT_STEP}px`
+      );
+      link.textContent = heading.text;
+      link.title = heading.text;
+
+      if (heading.id === activeOutlineId) {
+        link.classList.add('active');
+        link.setAttribute('aria-current', 'location');
+      }
+
+      fragment.appendChild(link);
+    }
+
+    outlineList.replaceChildren(fragment);
+
+    if (outlineHeadings.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'outline-empty';
+      empty.textContent = 'No headings';
+      outlineList.appendChild(empty);
+    }
+
+    outlineList.scrollTop = scrollTop;
+  }
+
+  function toggleOutline() {
+    const seamLine = initialized
+      ? editorLineAtY(cmScroller.scrollTop + splitPixels())
+      : null;
+    const visibleLine = initialized
+      ? editorLineAtY(cmScroller.scrollTop + editorVisibleTop())
+      : null;
+
+    outlineVisible = !outlineVisible;
+    applyOutlineUi(true);
+
+    window.requestAnimationFrame(() => {
+      cm.refresh();
+      updateTextAlignment();
+      markLineIndexDirty();
+      ensureLineIndex();
+
+      if (syncScroll && seamLine != null) {
+        restoreSeam(seamLine);
+      } else if (visibleLine != null) {
+        cm.scrollTo(
+          null,
+          clamp(
+            editorTopForLine(visibleLine) - editorVisibleTop(),
+            0,
+            maxScrollTop(cmScroller)
+          )
+        );
+      }
+
+      if (activeOutlineId) {
+        setActiveOutline(activeOutlineId, true);
+      }
+
+      scheduleOutlineActive();
+    });
+  }
+
+  /**
+   * @param {string} id
+   * @param {number} line
+   */
+  function jumpToOutline(id, line) {
+    if (!initialized) {
+      return;
+    }
+
+    const target = findPreviewById(id);
+    let previewTop = null;
+
+    if (target) {
+      const paneRect = previewPane.getBoundingClientRect();
+      const rect = target.getBoundingClientRect();
+      previewTop = previewPane.scrollTop + (rect.top - paneRect.top);
+    } else {
+      ensureLineIndex();
+      previewTop = previewTopForLine(line);
+    }
+
+    const previewTarget =
+      previewTop == null ? null : previewTop - previewVisibleTop();
+    const editorTarget = editorTopForLine(line) - editorVisibleTop();
+
+    syncLock = true;
+
+    if (previewTarget != null) {
+      previewPane.scrollTop = clamp(
+        previewTarget,
+        0,
+        maxScrollTop(previewPane)
+      );
+    }
+
+    cm.scrollTo(null, clamp(editorTarget, 0, maxScrollTop(cmScroller)));
+    releaseSyncLock();
+
+    activeScrollSource = 'editor';
+    const seam = previewLineForY(previewPane.scrollTop + splitPixels());
+    if (seam != null) {
+      lastPreviewSeamLine = seam;
+    }
+
+    try {
+      cm.setCursor({ line: line, ch: 0 });
+    } catch {
+      // The document may have changed between the click and this call.
+    }
+
+    if (target) {
+      flashHeading(target);
+    }
+
+    setActiveOutline(id, true);
+  }
+
+  /**
+   * @param {HTMLElement} element
+   */
+  function flashHeading(element) {
+    element.classList.remove('outline-flash');
+    // Restart the animation when the same heading is clicked twice.
+    void element.offsetWidth;
+    element.classList.add('outline-flash');
+
+    window.setTimeout(() => {
+      element.classList.remove('outline-flash');
+    }, 900);
+  }
+
+  /**
+   * @param {string} id
+   * @returns {Element | null}
+   */
+  function findPreviewById(id) {
+    if (!id) {
+      return null;
+    }
+
+    if (window.CSS && typeof window.CSS.escape === 'function') {
+      return preview.querySelector(`#${window.CSS.escape(id)}`);
+    }
+
+    return (
+      Array.from(preview.querySelectorAll('[id]')).find(
+        (element) => element.id === id
+      ) || null
+    );
+  }
+
+  function currentOutlineLine() {
+    if (!initialized) {
+      return null;
+    }
+
+    if (activeScrollSource === 'editor') {
+      return editorLineAtY(cmScroller.scrollTop + editorVisibleTop());
+    }
+
+    if (previewPane.clientHeight > 0) {
+      const line = previewLineForY(
+        previewPane.scrollTop + previewVisibleTop()
+      );
+      if (line != null) {
+        return line;
+      }
+    }
+
+    return editorLineAtY(cmScroller.scrollTop + editorVisibleTop());
+  }
+
+  function updateActiveOutline() {
+    if (!initialized || !outlineVisible || outlineHeadings.length === 0) {
+      return;
+    }
+
+    const line = currentOutlineLine();
+    if (line == null) {
+      return;
+    }
+
+    let active = '';
+    for (const heading of outlineHeadings) {
+      if (heading.line <= line + 0.5) {
+        active = heading.id;
+      } else {
+        break;
+      }
+    }
+
+    // Keep the active entry visible, but only scroll the panel when the
+    // active heading actually changes and the entry is outside its viewport.
+    setActiveOutline(active, active !== activeOutlineId);
+  }
+
+  /**
+   * @param {string} id
+   * @param {boolean} reveal
+   */
+  function setActiveOutline(id, reveal) {
+    if (id === activeOutlineId && !reveal) {
+      return;
+    }
+
+    activeOutlineId = id;
+    let activeLink = null;
+
+    for (const link of outlineList.querySelectorAll('.outline-link')) {
+      const isActive = link.getAttribute('data-outline-id') === id;
+      link.classList.toggle('active', isActive);
+
+      if (isActive) {
+        link.setAttribute('aria-current', 'location');
+        activeLink = link;
+      } else {
+        link.removeAttribute('aria-current');
+      }
+    }
+
+    if (activeLink && reveal) {
+      const listRect = outlineList.getBoundingClientRect();
+      const linkRect = activeLink.getBoundingClientRect();
+
+      if (linkRect.top < listRect.top) {
+        outlineList.scrollTop -= listRect.top - linkRect.top + 4;
+      } else if (linkRect.bottom > listRect.bottom) {
+        outlineList.scrollTop += linkRect.bottom - listRect.bottom + 4;
+      }
+    }
+  }
+
+  function scheduleOutlineActive() {
+    if (outlineFrame) {
+      return;
+    }
+
+    outlineFrame = window.requestAnimationFrame(() => {
+      outlineFrame = 0;
+      updateActiveOutline();
     });
   }
 
@@ -1351,13 +1881,26 @@
   }
 
   window.addEventListener('resize', () => {
+    const anchorLine = initialized
+      ? editorLineAtY(cmScroller.scrollTop + splitPixels())
+      : null;
+
     markLineIndexDirty();
     scheduleEditorRefresh();
+
     window.requestAnimationFrame(() => {
       updateTextAlignment();
+      markLineIndexDirty();
+
       if (initialized && syncScroll) {
-        syncEditorToPreview();
+        if (anchorLine != null) {
+          restoreSeam(anchorLine);
+        } else {
+          syncEditorToPreview();
+        }
       }
+
+      scheduleOutlineActive();
     });
   });
 
@@ -1398,7 +1941,7 @@
     'load',
     (event) => {
       if (event.target instanceof HTMLImageElement) {
-        markLineIndexDirty();
+        scheduleLayoutResync();
       }
     },
     true
@@ -1407,18 +1950,23 @@
   preview.addEventListener(
     'toggle',
     () => {
-      markLineIndexDirty();
+      scheduleLayoutResync();
     },
     true
   );
 
   if (document.fonts && document.fonts.ready) {
-    document.fonts.ready.then(markLineIndexDirty).catch(() => {});
+    document.fonts.ready.then(scheduleLayoutResync).catch(() => {});
+  }
+
+  if (document.fonts && typeof document.fonts.addEventListener === 'function') {
+    document.fonts.addEventListener('loadingdone', scheduleLayoutResync);
   }
 
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) {
       scheduleEditorRefresh();
+      scheduleOutlineActive();
     }
   });
 
