@@ -1325,10 +1325,61 @@
     }
   }
 
-  function loadMermaid() {
-    if (window.mermaid) {
-      return Promise.resolve(window.mermaid);
+  /**
+   * Mermaid's UMD build normally exposes the API directly as `window.mermaid`.
+   * Some environments expose the ES module namespace (`{ default: api }`) or
+   * `mermaidAPI` instead, so resolve all known shapes before calling it.
+   *
+   * @param {unknown} candidate
+   * @returns {{ initialize: Function, render: Function } | null}
+   */
+  function resolveMermaidApi(candidate) {
+    if (!candidate) {
+      return null;
     }
+
+    const value = /** @type {any} */ (candidate);
+
+    if (
+      typeof value.initialize === 'function' &&
+      typeof value.render === 'function'
+    ) {
+      return value;
+    }
+
+    if (
+      value.default &&
+      typeof value.default.initialize === 'function' &&
+      typeof value.default.render === 'function'
+    ) {
+      return value.default;
+    }
+
+    if (
+      value.mermaidAPI &&
+      typeof value.mermaidAPI.initialize === 'function' &&
+      typeof value.mermaidAPI.render === 'function'
+    ) {
+      return value.mermaidAPI;
+    }
+
+    if (
+      value.mermaid &&
+      typeof value.mermaid.initialize === 'function' &&
+      typeof value.mermaid.render === 'function'
+    ) {
+      return value.mermaid;
+    }
+
+    return null;
+  }
+
+  function loadMermaid() {
+    const existing = resolveMermaidApi(window.mermaid);
+    if (existing) {
+      return Promise.resolve(existing);
+    }
+
     if (!mermaidUri) {
       return Promise.reject(new Error('Mermaid source is not configured.'));
     }
@@ -1336,13 +1387,33 @@
     if (!mermaidPromise) {
       mermaidPromise = new Promise((resolve, reject) => {
         const script = document.createElement('script');
+        script.type = 'text/javascript';
         script.src = mermaidUri;
         script.async = true;
+
+        const nonceHost = document.querySelector('script[nonce]');
+        const nonce =
+          nonceHost && (nonceHost.nonce || nonceHost.getAttribute('nonce'));
+        if (nonce) {
+          script.nonce = nonce;
+        }
+
         script.onload = () => {
-          if (window.mermaid) {
-            resolve(window.mermaid);
+          const api = resolveMermaidApi(window.mermaid);
+          if (api) {
+            resolve(api);
           } else {
-            reject(new Error('Mermaid did not initialize.'));
+            const candidate = window.mermaid;
+            const shape = candidate
+              ? `${typeof candidate} (${Object.keys(candidate)
+                  .slice(0, 8)
+                  .join(', ')}${Object.keys(candidate).length > 8 ? ', ...' : ''})`
+              : 'undefined';
+            reject(
+              new Error(
+                `Mermaid did not initialize (window.mermaid: ${shape}).`
+              )
+            );
           }
         };
         script.onerror = () => reject(new Error('Could not load Mermaid.'));
@@ -1354,12 +1425,17 @@
   }
 
   function configureMermaid(mermaid) {
+    const api = resolveMermaidApi(mermaid);
+    if (!api) {
+      throw new Error('Mermaid API is unavailable.');
+    }
+
     const theme = isDarkTheme() ? 'dark' : 'default';
     if (theme === mermaidConfiguredTheme) {
       return;
     }
 
-    mermaid.initialize({
+    api.initialize({
       startOnLoad: false,
       securityLevel: 'strict',
       theme: theme,
