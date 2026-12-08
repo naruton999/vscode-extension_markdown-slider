@@ -1,0 +1,10 @@
+{
+  "displayName": "Markdown Slider",
+  "description": "Markdown の同じ文書を 1 つの画面で表示し、ドラッグできるラインでプレビューとソースを切り替える VS Code 拡張です。ラインをドラッグするか、Shift + スクロールで境界を移動できます。",
+  "command.open": "Markdown Slider で開く",
+  "command.openToSide": "Markdown Slider で横に開く",
+  "command.category": "Markdown Slider",
+  "config.title": "Markdown Slider",
+  "config.defaultSplit": "初回オープン時のプレビュー／ソース境界ラインの位置（エディタ上端から %）。`50` で中央。ラインを動かしても文書はスクロールせず、プレビュー／ソースとして表示される範囲だけが変わります。",
+  "config.syncScroll": "ソースエディタとプレビューのスクロール位置を同期します。"
+}

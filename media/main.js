@@ -3,6 +3,20 @@
 
   const vscode = acquireVsCodeApi();
   const scrollSync = window.MarkdownSliderScrollSync || null;
+  const findApi = window.MarkdownSliderFind || null;
+  const i18nApi = window.MarkdownSliderI18n || null;
+  let i18n = i18nApi
+    ? i18nApi.create('ja')
+    : { language: 'ja', t: (key) => key };
+
+  /**
+   * @param {string} key
+   * @param {Record<string, unknown>} [params]
+   * @returns {string}
+   */
+  function t(key, params) {
+    return i18n.t(key, params);
+  }
   const persisted = vscode.getState() || {};
   const hasPersistedSplit =
     typeof persisted.split === 'number' && Number.isFinite(persisted.split);
@@ -21,11 +35,28 @@
   const outlinePane = document.getElementById('outline-pane');
   const outlineList = document.getElementById('outline-list');
   const toggleOutlineButton = document.getElementById('toggle-outline');
+  const openFindButton = document.getElementById('open-find');
+  const findWidget = document.getElementById('find-widget');
+  const findInput = document.getElementById('find-input');
+  const findCount = document.getElementById('find-count');
+  const findCase = document.getElementById('find-case');
+  const findWhole = document.getElementById('find-whole');
+  const findRegex = document.getElementById('find-regex');
+  const findPreserve = document.getElementById('find-preserve');
+  const findExpandButton = document.getElementById('find-expand');
+  const findReplaceRow = document.getElementById('find-replace-row');
+  const findReplaceInput = document.getElementById('find-replace-input');
+  const replaceOneButton = document.getElementById('replace-one');
+  const replaceAllButton = document.getElementById('replace-all');
+  const findPrevButton = document.getElementById('find-prev');
+  const findNextButton = document.getElementById('find-next');
+  const findCloseButton = document.getElementById('find-close');
 
   const MIN_SPLIT = 0;
   const MAX_SPLIT = 100;
   const DEFAULT_SPLIT = 50;
   const OUTLINE_INDENT_STEP = 7;
+  const MAX_FIND_HIGHLIGHTS = 2000;
 
   let split = hasPersistedSplit
     ? clamp(persisted.split, MIN_SPLIT, MAX_SPLIT)
@@ -64,6 +95,16 @@
   let mermaidRenderSequence = 0;
   let mermaidDiagramId = 0;
   const mermaidSources = new WeakMap();
+  let findVisible = false;
+  let findReplaceVisible = false;
+  let findMatches = [];
+  let findIndex = -1;
+  let findMarks = [];
+  let findCurrentMark = null;
+  let previewFindMarks = [];
+  let currentPreviewFindMark = null;
+  let findRefreshTimer = 0;
+  let findError = '';
 
   const cm = window.CodeMirror(editorHost, {
     value: '',
@@ -142,6 +183,7 @@
   applySplitUi();
   applySwapUi();
   applyOutlineUi(false);
+  updateFindOptionUi();
   syncToggle.checked = syncScroll;
 
   /**
@@ -157,7 +199,10 @@
   function applySplitUi() {
     splitElement.style.setProperty('--split', `${split}%`);
     divider.setAttribute('aria-valuenow', String(Math.round(split)));
-    divider.setAttribute('aria-valuetext', `${Math.round(split)}% from top`);
+    divider.setAttribute(
+      'aria-valuetext',
+      t('divider.valueText', { value: Math.round(split) })
+    );
   }
 
   function applySwapUi() {
@@ -359,6 +404,728 @@
   });
 
   toggleOutlineButton.addEventListener('click', toggleOutline);
+
+  // ------------------------------------------------------------------- find
+
+  openFindButton.addEventListener('click', () => openFind());
+  findCloseButton.addEventListener('click', closeFind);
+  findExpandButton.addEventListener('click', () =>
+    setReplaceVisible(!findReplaceVisible)
+  );
+  findPrevButton.addEventListener('click', () => stepFind(-1));
+  findNextButton.addEventListener('click', () => stepFind(1));
+  findInput.addEventListener('input', () => updateFindResults({ reveal: true }));
+  findCase.addEventListener('change', () =>
+    updateFindResults({ reveal: true })
+  );
+  findWhole.addEventListener('change', () =>
+    updateFindResults({ reveal: true })
+  );
+  findRegex.addEventListener('change', () => {
+    updateFindOptionUi();
+    updateFindResults({ reveal: true });
+  });
+  findPreserve.addEventListener('change', () =>
+    updateFindResults({ preserve: true, reveal: false })
+  );
+  replaceOneButton.addEventListener('click', replaceCurrentMatch);
+  replaceAllButton.addEventListener('click', replaceAllMatches);
+  findInput.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.isComposing) {
+      return;
+    }
+
+    event.preventDefault();
+    stepFind(event.shiftKey ? -1 : 1);
+  });
+
+  window.addEventListener(
+    'keydown',
+    (event) => {
+      if (event.defaultPrevented || event.isComposing) {
+        return;
+      }
+
+      const modifier = event.ctrlKey || event.metaKey;
+      const key = event.key.toLowerCase();
+
+      if (modifier && !event.altKey && !event.shiftKey && key === 'f') {
+        event.preventDefault();
+        event.stopPropagation();
+        openFind();
+        return;
+      }
+
+      if (modifier && !event.altKey && !event.shiftKey && key === 'h') {
+        event.preventDefault();
+        event.stopPropagation();
+        openFind({ replace: true });
+        return;
+      }
+
+      if (!findVisible) {
+        return;
+      }
+
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        closeFind();
+        return;
+      }
+
+      if (
+        modifier &&
+        event.altKey &&
+        !event.shiftKey &&
+        event.key === 'Enter'
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        replaceAllMatches();
+        return;
+      }
+
+      if (modifier && event.shiftKey && event.code === 'Digit1') {
+        event.preventDefault();
+        event.stopPropagation();
+        replaceCurrentMatch();
+        return;
+      }
+
+      if (modifier && !event.altKey && !event.shiftKey && key === 'g') {
+        event.preventDefault();
+        event.stopPropagation();
+        stepFind(1);
+        return;
+      }
+
+      if (event.key === 'F3') {
+        event.preventDefault();
+        event.stopPropagation();
+        stepFind(event.shiftKey ? -1 : 1);
+        return;
+      }
+
+      if (event.altKey && !modifier) {
+        if (key === 'c') {
+          event.preventDefault();
+          findCase.checked = !findCase.checked;
+          updateFindResults({ reveal: true });
+        } else if (key === 'w') {
+          event.preventDefault();
+          if (!findWhole.disabled) {
+            findWhole.checked = !findWhole.checked;
+            updateFindResults({ reveal: true });
+          }
+        } else if (key === 'r') {
+          event.preventDefault();
+          findRegex.checked = !findRegex.checked;
+          updateFindOptionUi();
+          updateFindResults({ reveal: true });
+        } else if (key === 'p') {
+          event.preventDefault();
+          findPreserve.checked = !findPreserve.checked;
+          updateFindResults({ preserve: true, reveal: false });
+        }
+      }
+    },
+    true
+  );
+
+  /**
+   * @param {{ replace?: boolean }} [options]
+   */
+  function openFind(options) {
+    const settings = options || {};
+
+    if (!findVisible) {
+      findVisible = true;
+      findWidget.hidden = false;
+      seedFindQueryFromSelection();
+    }
+
+    if (settings.replace === true) {
+      setReplaceVisible(true);
+    }
+
+    findInput.focus();
+    findInput.select();
+    updateFindResults({ reveal: true });
+  }
+
+  function closeFind() {
+    if (!findVisible) {
+      return;
+    }
+
+    findVisible = false;
+    findWidget.hidden = true;
+    clearSourceFindMarks();
+    clearPreviewFindMarks();
+    findMatches = [];
+    findIndex = -1;
+    findError = '';
+    updateFindCount();
+
+    if (initialized) {
+      cm.focus();
+    }
+  }
+
+  function seedFindQueryFromSelection() {
+    const selection = cm.getSelection();
+
+    if (
+      !selection ||
+      selection.length > 200 ||
+      /[\r\n]/.test(selection)
+    ) {
+      return;
+    }
+
+    findInput.value = selection;
+  }
+
+  /**
+   * @param {boolean} visible
+   */
+  function setReplaceVisible(visible) {
+    findReplaceVisible = visible;
+    findReplaceRow.hidden = !visible;
+    findExpandButton.classList.toggle('is-open', visible);
+    findExpandButton.setAttribute(
+      'aria-expanded',
+      visible ? 'true' : 'false'
+    );
+    findExpandButton.title = visible
+      ? t('find.expandHide')
+      : t('find.expandShow');
+    findExpandButton.setAttribute(
+      'aria-label',
+      visible ? t('find.expandHide') : t('find.expandShow')
+    );
+  }
+
+  function updateFindOptionUi() {
+    findWhole.disabled = findRegex.checked;
+
+    if (findWhole.disabled) {
+      findWhole.closest('.find-flag').title = t(
+        'find.wholeWordUnavailable'
+      );
+    } else {
+      findWhole.closest('.find-flag').title = t('find.wholeWordTitle');
+    }
+  }
+
+  /**
+   * @returns {{
+   *   caseSensitive: boolean,
+   *   wholeWord: boolean,
+   *   regex: boolean,
+   *   preserveCase: boolean,
+   * }}
+   */
+  function getFindOptions() {
+    return {
+      caseSensitive: findCase.checked,
+      wholeWord: findWhole.checked && !findRegex.checked,
+      regex: findRegex.checked,
+      preserveCase: findPreserve.checked,
+    };
+  }
+
+  /**
+   * Recompute matches for the current query and refresh both panes.
+   *
+   * @param {{ reveal?: boolean, preserve?: boolean, startAt?: number }} [options]
+   */
+  function updateFindResults(options) {
+    const settings = options || {};
+    const query = findInput.value;
+    const optionsValue = getFindOptions();
+    const previous = findMatches[findIndex] || null;
+
+    clearSourceFindMarks();
+    clearPreviewFindMarks();
+
+    findError = '';
+
+    try {
+      findMatches =
+        findApi && query
+          ? findApi.findMatches(cm.getValue(), query, optionsValue)
+          : [];
+    } catch (error) {
+      findMatches = [];
+      findError =
+        error instanceof Error ? error.message : String(error);
+    }
+
+    findIndex = findMatches.length > 0 ? 0 : -1;
+
+    if (settings.preserve && previous && findMatches.length > 0) {
+      const same = findMatches.findIndex(
+        (match) =>
+          match.line === previous.line &&
+          match.ch === previous.ch &&
+          match.text === previous.text
+      );
+
+      if (same >= 0) {
+        findIndex = same;
+      } else {
+        const next = findMatches.findIndex(
+          (match) => match.from >= previous.from
+        );
+        findIndex = next >= 0 ? next : 0;
+      }
+    } else if (
+      typeof settings.startAt === 'number' &&
+      findMatches.length > 0
+    ) {
+      const next = findMatches.findIndex(
+        (match) => match.from >= settings.startAt
+      );
+      findIndex = next >= 0 ? next : 0;
+    }
+
+    renderSourceFindMarks();
+    renderPreviewFindMarks(query, optionsValue);
+    updateFindCount();
+
+    if (findIndex >= 0) {
+      applyCurrentFindMarks(findMatches[findIndex]);
+
+      if (settings.reveal !== false) {
+        revealFindMatch(findMatches[findIndex]);
+      }
+    }
+  }
+
+  function updateFindCount() {
+    if (findError) {
+      findCount.textContent = t('find.invalidRegex');
+      findCount.classList.remove('is-empty');
+      findCount.classList.add('is-invalid');
+      return;
+    }
+
+    if (!findInput.value) {
+      findCount.textContent = '';
+      findCount.classList.remove('is-empty', 'is-invalid');
+      return;
+    }
+
+    if (findMatches.length === 0) {
+      findCount.textContent = t('find.noResults');
+      findCount.classList.add('is-empty');
+      findCount.classList.remove('is-invalid');
+      return;
+    }
+
+    findCount.textContent = `${findIndex + 1} / ${findMatches.length}`;
+    findCount.classList.remove('is-empty', 'is-invalid');
+  }
+
+  /**
+   * Expand capture groups and preserve case according to the active options.
+   *
+   * @param {{ text: string, groups?: string[],
+   *           namedGroups?: Record<string, string> | null }} match
+   * @returns {string}
+   */
+  function computeReplacement(match) {
+    const optionsValue = getFindOptions();
+    let replacement = findReplaceInput.value;
+
+    if (optionsValue.regex && findApi) {
+      replacement = findApi.expandReplacement(replacement, match);
+    }
+
+    if (optionsValue.preserveCase && findApi) {
+      replacement = findApi.applyCase(match.text, replacement);
+    }
+
+    return replacement;
+  }
+
+  function replaceCurrentMatch() {
+    if (!findVisible || findIndex < 0) {
+      return;
+    }
+
+    const match = findMatches[findIndex];
+    if (!match || !isValidFindMatch(match)) {
+      updateFindResults({ preserve: true, reveal: false });
+      return;
+    }
+
+    const replacement = computeReplacement(match);
+    const start = match.from;
+
+    cm.operation(() => {
+      cm.replaceRange(
+        replacement,
+        { line: match.line, ch: match.ch },
+        { line: match.endLine, ch: match.endCh },
+        '+replace'
+      );
+    });
+
+    updateFindResults({
+      reveal: true,
+      startAt: start + replacement.length,
+    });
+  }
+
+  function replaceAllMatches() {
+    if (!findVisible || findMatches.length === 0) {
+      return;
+    }
+
+    const matches = findMatches.filter((match) => isValidFindMatch(match));
+    if (matches.length === 0) {
+      return;
+    }
+
+    const replacements = matches.map((match) => computeReplacement(match));
+    const start = matches[0].from;
+
+    cm.operation(() => {
+      for (let index = matches.length - 1; index >= 0; index--) {
+        const match = matches[index];
+        cm.replaceRange(
+          replacements[index],
+          { line: match.line, ch: match.ch },
+          { line: match.endLine, ch: match.endCh },
+          '+replaceAll'
+        );
+      }
+    });
+
+    updateFindResults({ reveal: true, startAt: start });
+  }
+
+  /**
+   * @param {number} delta
+   */
+  function stepFind(delta) {
+    if (findMatches.length === 0) {
+      updateFindResults({ reveal: false });
+      return;
+    }
+
+    findIndex =
+      (findIndex + delta + findMatches.length) % findMatches.length;
+    revealFindMatch(findMatches[findIndex]);
+    updateFindCount();
+
+    findInput.focus();
+  }
+
+  /**
+   * @param {{
+   *   line: number,
+   *   ch: number,
+   *   endLine: number,
+   *   endCh: number,
+   * }} match
+   */
+  function revealFindMatch(match) {
+    if (!match || !isValidFindMatch(match)) {
+      return;
+    }
+
+    applyCurrentFindMarks(match);
+    scrollToSourceLine(match.line);
+    cm.setSelection(
+      { line: match.line, ch: match.ch },
+      { line: match.endLine, ch: match.endCh },
+      { scroll: false }
+    );
+  }
+
+  function clearSourceFindMarks() {
+    if (findCurrentMark) {
+      findCurrentMark.clear();
+      findCurrentMark = null;
+    }
+
+    for (const mark of findMarks) {
+      mark.clear();
+    }
+    findMarks = [];
+  }
+
+  function renderSourceFindMarks() {
+    const limit = Math.min(findMatches.length, MAX_FIND_HIGHLIGHTS);
+
+    for (let index = 0; index < limit; index++) {
+      const match = findMatches[index];
+      findMarks.push(
+        cm.markText(
+          { line: match.line, ch: match.ch },
+          { line: match.endLine, ch: match.endCh },
+          { className: 'cm-search-match' }
+        )
+      );
+    }
+  }
+
+  /**
+   * @param {{ line: number, ch: number, endLine: number, endCh: number,
+   *           text: string }} match
+   */
+  function applyCurrentFindMarks(match) {
+    if (findCurrentMark) {
+      findCurrentMark.clear();
+      findCurrentMark = null;
+    }
+
+    if (!isValidFindMatch(match)) {
+      return;
+    }
+
+    findCurrentMark = cm.markText(
+      { line: match.line, ch: match.ch },
+      { line: match.endLine, ch: match.endCh },
+      { className: 'cm-search-match-current' }
+    );
+    setCurrentPreviewFindMark(match);
+  }
+
+  /**
+   * The document may have changed since the matches were computed, before the
+   * debounced refresh has run. Never mark a position outside the document.
+   *
+   * @param {{ line: number, ch: number, endLine: number, endCh: number }} match
+   * @returns {boolean}
+   */
+  function isValidFindMatch(match) {
+    if (!match || match.line < 0 || match.endLine >= cm.lineCount()) {
+      return false;
+    }
+
+    const lineText = cm.getLine(match.line) || '';
+    const endText = cm.getLine(match.endLine) || '';
+    return (
+      match.ch >= 0 &&
+      match.ch <= lineText.length &&
+      match.endCh >= 0 &&
+      match.endCh <= endText.length
+    );
+  }
+
+  function clearPreviewFindMarks() {
+    for (const entry of previewFindMarks) {
+      const parent = entry.element.parentNode;
+      if (parent) {
+        parent.replaceChild(
+          document.createTextNode(entry.element.textContent || ''),
+          entry.element
+        );
+      }
+    }
+
+    previewFindMarks = [];
+    currentPreviewFindMark = null;
+
+    try {
+      preview.normalize();
+    } catch {
+      // Ignore a detached preview during teardown.
+    }
+  }
+
+  /**
+   * Wrap matching text in the rendered preview with <mark> elements.
+   *
+   * @param {string} query
+   * @param {{ caseSensitive: boolean, wholeWord: boolean, regex: boolean }} options
+   */
+  function renderPreviewFindMarks(query, options) {
+    if (!findApi || !query || findError) {
+      return;
+    }
+
+    const nodes = [];
+    const walker = document.createTreeWalker(
+      preview,
+      NodeFilter.SHOW_TEXT,
+      {
+        acceptNode(node) {
+          if (!node.nodeValue || !node.nodeValue.trim()) {
+            return NodeFilter.FILTER_REJECT;
+          }
+
+          const parent = node.parentElement;
+          if (!parent || parent.closest('svg')) {
+            return NodeFilter.FILTER_REJECT;
+          }
+
+          return NodeFilter.FILTER_ACCEPT;
+        },
+      }
+    );
+
+    while (walker.nextNode()) {
+      nodes.push(walker.currentNode);
+    }
+
+    let highlighted = 0;
+
+    for (const node of nodes) {
+      if (highlighted >= MAX_FIND_HIGHLIGHTS) {
+        break;
+      }
+
+      const text = node.nodeValue || '';
+      const ranges = findApi.findInText(text, query, options);
+      if (ranges.length === 0) {
+        continue;
+      }
+
+      const block =
+        node.parentElement && node.parentElement.closest('[data-line]');
+      const parsedLine = block
+        ? Number.parseInt(block.getAttribute('data-line') || '', 10)
+        : 0;
+      const line = Number.isFinite(parsedLine) ? parsedLine : 0;
+      const fragment = document.createDocumentFragment();
+      let position = 0;
+
+      for (const range of ranges) {
+        if (highlighted >= MAX_FIND_HIGHLIGHTS) {
+          break;
+        }
+
+        if (range.index > position) {
+          fragment.appendChild(
+            document.createTextNode(text.slice(position, range.index))
+          );
+        }
+
+        const mark = document.createElement('mark');
+        mark.className = 'search-match';
+        mark.textContent = text.slice(
+          range.index,
+          range.index + range.length
+        );
+        fragment.appendChild(mark);
+        previewFindMarks.push({
+          element: mark,
+          text: mark.textContent,
+          line: line,
+        });
+
+        position = range.index + range.length;
+        highlighted++;
+      }
+
+      if (position < text.length) {
+        fragment.appendChild(
+          document.createTextNode(text.slice(position))
+        );
+      }
+
+      if (node.parentNode) {
+        node.parentNode.replaceChild(fragment, node);
+      }
+    }
+  }
+
+  /**
+   * Mark the preview occurrence that corresponds to the active source match.
+   *
+   * @param {{ line: number, text: string }} match
+   */
+  function setCurrentPreviewFindMark(match) {
+    if (currentPreviewFindMark) {
+      currentPreviewFindMark.element.classList.remove(
+        'search-match-current'
+      );
+      currentPreviewFindMark = null;
+    }
+
+    let best = null;
+    let bestScore = Infinity;
+
+    for (const entry of previewFindMarks) {
+      if (entry.text !== match.text) {
+        continue;
+      }
+
+      const behind = entry.line <= match.line ? 0 : 1000000;
+      const score = behind + Math.abs(entry.line - match.line);
+
+      if (score < bestScore) {
+        bestScore = score;
+        best = entry;
+      }
+    }
+
+    if (best) {
+      best.element.classList.add('search-match-current');
+      currentPreviewFindMark = best;
+    }
+  }
+
+  /**
+   * Put the source line at the top of each pane's visible region.
+   *
+   * @param {number} line
+   */
+  function scrollToSourceLine(line) {
+    if (!initialized) {
+      return;
+    }
+
+    const previewTop = previewTopForLine(line);
+    const previewTarget =
+      previewTop == null ? null : previewTop - previewVisibleTop();
+    const editorTarget = editorTopForLine(line) - editorVisibleTop();
+
+    syncLock = true;
+
+    if (previewTarget != null) {
+      previewPane.scrollTop = clamp(
+        previewTarget,
+        0,
+        maxScrollTop(previewPane)
+      );
+    }
+
+    cm.scrollTo(null, clamp(editorTarget, 0, maxScrollTop(cmScroller)));
+    releaseSyncLock();
+
+    activeScrollSource = 'editor';
+    const seam = previewLineForY(previewPane.scrollTop + splitPixels());
+    if (seam != null) {
+      lastPreviewSeamLine = seam;
+    }
+
+    scheduleOutlineActive();
+  }
+
+  function scheduleFindRefresh() {
+    if (!findVisible) {
+      return;
+    }
+
+    if (findRefreshTimer) {
+      window.clearTimeout(findRefreshTimer);
+    }
+
+    findRefreshTimer = window.setTimeout(() => {
+      findRefreshTimer = 0;
+
+      if (findVisible) {
+        updateFindResults({ preserve: true, reveal: false });
+      }
+    }, 80);
+  }
 
   outlineList.addEventListener('click', (event) => {
     const link =
@@ -868,9 +1635,10 @@
     } catch (error) {
       html = '';
       outlineHeadings = [];
-      preview.textContent = `Could not render this Markdown:\n${
-        error instanceof Error ? error.message : String(error)
-      }`;
+      preview.textContent = t('preview.renderError', {
+        message:
+          error instanceof Error ? error.message : String(error),
+      });
     }
 
     if (html) {
@@ -905,6 +1673,10 @@
 
     scheduleOutlineActive();
     void renderMermaidBlocks();
+
+    if (findVisible) {
+      scheduleFindRefresh();
+    }
   }
 
   function enhanceTaskLists() {
@@ -933,7 +1705,7 @@
       checkbox.className = 'task-checkbox';
       checkbox.setAttribute(
         'aria-label',
-        checkbox.checked ? 'Completed task' : 'Incomplete task'
+        checkbox.checked ? t('task.completed') : t('task.incomplete')
       );
 
       holder.insertBefore(checkbox, holder.firstChild);
@@ -1063,11 +1835,58 @@
   });
 
   /**
+   * @param {unknown} locale
+   */
+  function applyLocale(locale) {
+    if (i18nApi) {
+      i18n = i18nApi.create(typeof locale === 'string' ? locale : 'ja');
+    }
+
+    document.documentElement.lang = i18n.language;
+    applyStaticTranslations();
+    updateFindOptionUi();
+    setReplaceVisible(findReplaceVisible);
+    applySplitUi();
+  }
+
+  function applyStaticTranslations() {
+    for (const node of document.querySelectorAll('[data-i18n]')) {
+      const key = node.getAttribute('data-i18n');
+      if (key) {
+        node.textContent = t(key);
+      }
+    }
+
+    for (const node of document.querySelectorAll('[data-i18n-title]')) {
+      const key = node.getAttribute('data-i18n-title');
+      if (key) {
+        node.title = t(key);
+      }
+    }
+
+    for (const node of document.querySelectorAll('[data-i18n-placeholder]')) {
+      const key = node.getAttribute('data-i18n-placeholder');
+      if (key) {
+        node.placeholder = t(key);
+      }
+    }
+
+    for (const node of document.querySelectorAll('[data-i18n-aria-label]')) {
+      const key = node.getAttribute('data-i18n-aria-label');
+      if (key) {
+        node.setAttribute('aria-label', t(key));
+      }
+    }
+  }
+
+  /**
    * @param {{ text?: unknown, fileName?: unknown, baseUri?: unknown,
    *           mermaidUri?: unknown, defaultSplit?: unknown,
-   *           syncScroll?: unknown }} message
+   *           syncScroll?: unknown, locale?: unknown }} message
    */
   function onInit(message) {
+    applyLocale(message.locale);
+
     if (typeof message.fileName === 'string' && message.fileName) {
       docName.textContent = message.fileName;
     }
@@ -1255,11 +2074,11 @@
 
   function applyGitHubAlerts() {
     const labels = {
-      note: 'Note',
-      tip: 'Tip',
-      important: 'Important',
-      warning: 'Warning',
-      caution: 'Caution',
+      note: t('alert.note'),
+      tip: t('alert.tip'),
+      important: t('alert.important'),
+      warning: t('alert.warning'),
+      caution: t('alert.caution'),
     };
 
     for (const quote of preview.querySelectorAll('blockquote')) {
@@ -1381,7 +2200,7 @@
     }
 
     if (!mermaidUri) {
-      return Promise.reject(new Error('Mermaid source is not configured.'));
+      return Promise.reject(new Error(t('mermaid.notConfigured')));
     }
 
     if (!mermaidPromise) {
@@ -1411,12 +2230,13 @@
               : 'undefined';
             reject(
               new Error(
-                `Mermaid did not initialize (window.mermaid: ${shape}).`
+                t('mermaid.initFailed', { shape: shape })
               )
             );
           }
         };
-        script.onerror = () => reject(new Error('Could not load Mermaid.'));
+        script.onerror = () =>
+          reject(new Error(t('mermaid.loadFailed')));
         document.head.appendChild(script);
       });
     }
@@ -1427,7 +2247,7 @@
   function configureMermaid(mermaid) {
     const api = resolveMermaidApi(mermaid);
     if (!api) {
-      throw new Error('Mermaid API is unavailable.');
+      throw new Error(t('mermaid.apiUnavailable'));
     }
 
     const theme = isDarkTheme() ? 'dark' : 'default';
@@ -1452,9 +2272,9 @@
 
     const message = document.createElement('div');
     message.className = 'mermaid-error-message';
-    message.textContent = `Mermaid error: ${
-      error instanceof Error ? error.message : String(error)
-    }`;
+    message.textContent = t('mermaid.error', {
+      message: error instanceof Error ? error.message : String(error),
+    });
     node.appendChild(message);
     node.setAttribute('data-mermaid-rendered', 'true');
   }
@@ -1679,7 +2499,7 @@
     if (outlineHeadings.length === 0) {
       const empty = document.createElement('p');
       empty.className = 'outline-empty';
-      empty.textContent = 'No headings';
+      empty.textContent = t('outline.empty');
       outlineList.appendChild(empty);
     }
 

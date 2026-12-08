@@ -1,8 +1,8 @@
 {
   "name": "markdown-slider",
-  "displayName": "Markdown Slider",
-  "description": "A Markdown editor that overlays rendered preview and source in one view, split by a movable line. Drag the line or hold Shift and scroll.",
-  "version": "0.2.0",
+  "displayName": "%displayName%",
+  "description": "%description%",
+  "version": "0.2.1",
   "publisher": "naruton999",
   "author": "naruton999",
   "license": "MIT",
@@ -60,13 +60,13 @@
     "commands": [
       {
         "command": "markdownSlider.open",
-        "title": "Open with Markdown Slider",
-        "category": "Markdown Slider"
+        "title": "%command.open%",
+        "category": "%command.category%"
       },
       {
         "command": "markdownSlider.openToSide",
-        "title": "Open with Markdown Slider to the Side",
-        "category": "Markdown Slider",
+        "title": "%command.openToSide%",
+        "category": "%command.category%",
         "icon": "$(split-horizontal)"
       }
     ],
@@ -87,24 +87,24 @@
       ]
     },
     "configuration": {
-      "title": "Markdown Slider",
+      "title": "%config.title%",
       "properties": {
         "markdownSlider.defaultSplit": {
           "type": "number",
           "default": 50,
           "minimum": 0,
           "maximum": 100,
-          "markdownDescription": "Initial position of the preview/source line as a percentage from the top of the editor. `50` puts the line in the middle. Moving the line only changes which part is shown as preview or source; it does not scroll the document."
+          "markdownDescription": "%config.defaultSplit%"
         },
         "markdownSlider.syncScroll": {
           "type": "boolean",
           "default": true,
-          "description": "Keep the source editor and the preview scrolled to the same relative position."
+          "description": "%config.syncScroll%"
         }
       }
     }
   },
   "scripts": {
-    "test": "node test/textEdit.test.js && node test/scrollSync.test.js"
+    "test": "node test/textEdit.test.js && node test/scrollSync.test.js && node test/find.test.js && node test/i18n.test.js"
   }
 }
