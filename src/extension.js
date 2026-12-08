@@ -5,6 +5,16 @@ const {
   MarkdownSliderEditorProvider,
   VIEW_TYPE,
 } = require('./editorProvider');
+const { create: createI18n } = require('../media/i18n');
+
+/**
+ * @param {string} key
+ * @param {Record<string, unknown>} [params]
+ * @returns {string}
+ */
+function t(key, params) {
+  return createI18n(vscode.env.language).t(key, params);
+}
 
 /**
  * @param {vscode.ExtensionContext} context
@@ -39,16 +49,12 @@ async function openWith(uri, toSide) {
   const target = uri instanceof vscode.Uri ? uri : findActiveUri();
 
   if (!target) {
-    vscode.window.showWarningMessage(
-      'Markdown Slider: open a Markdown file first.'
-    );
+    vscode.window.showWarningMessage(t('host.openFirst'));
     return;
   }
 
   if (target.scheme !== 'file' && target.scheme !== 'untitled') {
-    vscode.window.showWarningMessage(
-      'Markdown Slider: this document cannot be opened in the slider editor.'
-    );
+    vscode.window.showWarningMessage(t('host.cannotOpen'));
     return;
   }
 
@@ -69,9 +75,9 @@ async function openWith(uri, toSide) {
     }
   } catch (error) {
     vscode.window.showErrorMessage(
-      `Markdown Slider: could not open the editor. ${
-        error instanceof Error ? error.message : String(error)
-      }`
+      t('host.openFailed', {
+        message: error instanceof Error ? error.message : String(error),
+      })
     );
   }
 }
