@@ -1,5 +1,7 @@
 # Markdown Slider
 
+[English](README.en.md) | **日本語**
+
 Markdown の同じ文書を 1 つの画面で表示し、画面を横切る 1 本のラインより上をプレビュー、下を Markdown ソースとして表示する VS Code 拡張です。
 
 2 つのペインを並べるのではなく、同じ文書のプレビュー版とソース版を重ね、ラインでクリップしています。ラインを動かすと、文書のスクロール位置は変えずに、見えている範囲だけが切り替わります。
@@ -38,6 +40,13 @@ Markdown の同じ文書を 1 つの画面で表示し、画面を横切る 1 �
 - **見出しアウトライン**（左パネル）を表示し、クリックでその見出しへジャンプ
   - スクロール位置に合わせて現在の見出しをハイライト
   - ツールバーの `Outline` で開閉（状態はエディタごとに記憶）
+- **文書内検索・置換**（`Ctrl+F` / `Ctrl+H`、macOS は `Cmd+F` / `Cmd+H`）
+  - ソースとプレビューの両方で一致箇所をハイライト
+  - 一致箇所の置換、すべて置換
+  - `Aa`（大文字・小文字を区別）、`ab`（単語単位）、`.*`（正規表現）、`AB`（大文字・小文字を保持）
+  - 正規表現の置換では `$1`、`$2`、`$&`、`$<name>`、`$$` を利用可能
+  - `Enter` / `Shift+Enter`、`F3` / `Shift+F3`、矢印ボタンで次／前の一致へ移動
+  - 編集中も検索結果を自動で更新
 - ライン位置と上下の役割をエディタごとに記憶
 - `50 / 50` ボタンでラインを中央にリセット
 - ラインにフォーカスしてキーボード操作も可能
@@ -59,12 +68,13 @@ Markdown の同じ文書を 1 つの画面で表示し、画面を横切る 1 �
 6. ツールバーの **Outline** で左のアウトラインパネルを開閉できます。見出しをクリックすると、プレビューとソースがその見出しの位置へ移動します。
    - ソースのカーソルも見出し行の先頭へ移動します。
    - スクロールに合わせて、現在読んでいる見出しがハイライトされます。
-7. 右クリック → **Reopen With...** から「Text Editor」を選べば、VS Code 標準のテキストエディタで開けます。
+7. **`Ctrl+F`**（macOS は `Cmd+F`）またはツールバーの **Find** で文書内検索を開きます。`Ctrl+H` で置換欄を表示します。`Enter` / `Shift+Enter` で次／前の一致へ移動し、`Escape` で閉じます。
+8. 右クリック → **Reopen With...** から「Text Editor」を選べば、VS Code 標準のテキストエディタで開けます。
 
 ### コマンド
 
-- `Markdown Slider: Open with Markdown Slider`
-- `Markdown Slider: Open with Markdown Slider to the Side`
+- `Markdown Slider: Markdown Slider で開く`
+- `Markdown Slider: Markdown Slider で横に開く`
 
 ### ラインのキーボード操作
 
@@ -78,6 +88,23 @@ Markdown の同じ文書を 1 つの画面で表示し、画面を横切る 1 �
 | `Enter` / `Space` | 50 / 50 に戻す |
 
 上下の入れ替えは、ラインのダブルクリックで行います。
+
+### 文書内検索・置換のキーボード操作
+
+| キー | 動作 |
+| --- | --- |
+| `Ctrl+F` / `Cmd+F` | 検索バーを開く |
+| `Ctrl+H` / `Cmd+H` | 検索バーを開いて置換欄を表示 |
+| `Enter` / `F3` | 次の一致へ |
+| `Shift+Enter` / `Shift+F3` | 前の一致へ |
+| `Ctrl+G` / `Cmd+G` | 次の一致へ |
+| `Ctrl+Shift+1` | 現在の一致を置換 |
+| `Ctrl+Alt+Enter` | すべて置換 |
+| `Alt+C` | 大文字・小文字を区別 |
+| `Alt+W` | 単語単位で検索 |
+| `Alt+R` | 正規表現を使用 |
+| `Alt+P` | 大文字・小文字を保持 |
+| `Escape` | 検索バーを閉じる |
 
 ## 対応 Markdown
 
@@ -169,7 +196,9 @@ src/
   editorProvider.js    Webview の生成、Document との同期、リンク処理
   textEdit.js          最小差分の計算
 media/
-  main.js              スライダー、プレビュー、アウトライン、Mermaid、数式、同期
+  main.js              スライダー、プレビュー、アウトライン、検索、Mermaid、数式、同期
+  find.js              文書内検索の一致位置計算
+  i18n.js              UI 文言の翻訳
   style.css            テーマ追従の UI / Markdown プレビュー
   vendor/              CodeMirror / markdown-it / Mermaid / KaTeX など
 docs/
@@ -177,6 +206,12 @@ docs/
   samples/             動作確認用サンプル
 test/
   textEdit.test.js     最小差分の単体テスト
+  find.test.js         検索一致位置の単体テスト
+  i18n.test.js         翻訳の単体テスト
+package.nls.ja.json    日本語のマニフェスト文字列
+package.nls.json       英語のマニフェスト文字列（日本語以外のフォールバック）
+README.md              日本語のドキュメント（既定）
+README.en.md           英語のドキュメント
 ```
 
 ## 開発

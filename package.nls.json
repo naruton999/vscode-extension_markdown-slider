@@ -1,0 +1,10 @@
+{
+  "displayName": "Markdown Slider",
+  "description": "A Markdown editor that overlays rendered preview and source in one view, split by a movable line. Drag the line or hold Shift and scroll.",
+  "command.open": "Open with Markdown Slider",
+  "command.openToSide": "Open with Markdown Slider to the Side",
+  "command.category": "Markdown Slider",
+  "config.title": "Markdown Slider",
+  "config.defaultSplit": "Initial position of the preview/source line as a percentage from the top of the editor. `50` puts the line in the middle. Moving the line only changes which part is shown as preview or source; it does not scroll the document.",
+  "config.syncScroll": "Keep the source editor and the preview scrolled to the same relative position."
+}

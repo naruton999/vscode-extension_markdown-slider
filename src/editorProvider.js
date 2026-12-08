@@ -4,8 +4,18 @@ const crypto = require('crypto');
 const path = require('path');
 const vscode = require('vscode');
 const { computeTextEdit } = require('./textEdit');
+const { create: createI18n } = require('../media/i18n');
 
 const VIEW_TYPE = 'markdownSlider.editor';
+
+/**
+ * @param {string} key
+ * @param {Record<string, unknown>} [params]
+ * @returns {string}
+ */
+function t(key, params) {
+  return createI18n(vscode.env.language).t(key, params);
+}
 
 class MarkdownSliderEditorProvider {
   /**
@@ -74,6 +84,7 @@ class MarkdownSliderEditorProvider {
           .toString(),
         defaultSplit: clampNumber(currentConfig.get('defaultSplit', 50), 0, 100),
         syncScroll: currentConfig.get('syncScroll', true) !== false,
+        locale: vscode.env.language || 'ja',
       });
     };
 
@@ -130,9 +141,10 @@ class MarkdownSliderEditorProvider {
               }
             } catch (error) {
               vscode.window.showErrorMessage(
-                `Markdown Slider: could not save the document. ${
-                  error instanceof Error ? error.message : String(error)
-                }`
+                t('host.saveFailed', {
+                  message:
+                    error instanceof Error ? error.message : String(error),
+                })
               );
             }
             break;
@@ -224,7 +236,7 @@ async function applyText(document, newText) {
 
   const applied = await vscode.workspace.applyEdit(edit);
   if (!applied) {
-    throw new Error('VS Code rejected the workspace edit.');
+    throw new Error(t('host.editRejected'));
   }
 }
 
@@ -251,7 +263,7 @@ async function openLink(document, rawHref) {
       await vscode.env.openExternal(vscode.Uri.parse(href));
     } catch {
       vscode.window.showErrorMessage(
-        `Markdown Slider: could not open "${href}".`
+        t('host.linkFailed', { href })
       );
     }
     return;
@@ -265,7 +277,7 @@ async function openLink(document, rawHref) {
       );
     } catch {
       vscode.window.showErrorMessage(
-        `Markdown Slider: could not open "${href}".`
+        t('host.linkFailed', { href })
       );
     }
     return;
@@ -308,7 +320,7 @@ async function openLink(document, rawHref) {
     await vscode.commands.executeCommand('vscode.open', target);
   } catch {
     vscode.window.showErrorMessage(
-      `Markdown Slider: could not open "${href}".`
+      t('host.linkFailed', { href })
     );
   }
 }
@@ -365,7 +377,7 @@ function getWebviewHtml(webview, mediaRoot, document) {
   ].join('; ');
 
   return `<!DOCTYPE html>
-<html lang="en">
+<html lang="ja">
 <head>
   <meta charset="UTF-8">
   <meta http-equiv="Content-Security-Policy" content="${csp}">
@@ -386,52 +398,188 @@ function getWebviewHtml(webview, mediaRoot, document) {
         <span id="doc-name">Markdown</span>
       </div>
       <div class="toolbar-actions">
-        <span class="hint">Shift + Scroll to move the line · Double-click to swap</span>
+        <span class="hint" data-i18n="toolbar.hint">Shift + スクロールでライン移動 · ダブルクリックで入れ替え</span>
         <button id="toggle-outline"
                 class="toolbar-button is-active"
                 type="button"
                 aria-controls="outline-pane"
                 aria-expanded="true"
-                title="Show or hide the outline">
-          Outline
+                title="アウトラインの表示／非表示"
+                data-i18n-title="toolbar.outlineTitle"
+                data-i18n="toolbar.outline">
+          アウトライン
         </button>
-        <label class="toggle" title="Keep the editor and preview scrolled together">
+        <label class="toggle"
+               title="エディタとプレビューのスクロールを同期します"
+               data-i18n-title="toolbar.syncScrollTitle">
           <input id="sync-toggle" type="checkbox" checked>
-          <span>Sync scroll</span>
+          <span data-i18n="toolbar.syncScroll">スクロール同期</span>
         </label>
-        <button id="reset-split" class="toolbar-button" type="button" title="Reset the slider to 50 / 50">
+        <button id="open-find"
+                class="toolbar-button"
+                type="button"
+                title="文書内を検索 (Ctrl+F)"
+                data-i18n-title="toolbar.findTitle"
+                data-i18n="toolbar.find">
+          検索
+        </button>
+        <button id="reset-split"
+                class="toolbar-button"
+                type="button"
+                title="ラインを 50 / 50 に戻す"
+                data-i18n-title="toolbar.resetSplitTitle"
+                data-i18n="toolbar.resetSplit">
           50 / 50
         </button>
       </div>
     </header>
 
+    <div id="find-widget"
+         role="search"
+         aria-label="文書内を検索・置換"
+         data-i18n-aria-label="find.ariaLabel"
+         hidden>
+      <div class="find-row">
+        <button id="find-expand"
+                class="find-button find-expand"
+                type="button"
+                title="置換を表示 (Ctrl+H)"
+                data-i18n-title="find.expandShow"
+                aria-label="置換を表示"
+                data-i18n-aria-label="find.expandShow"
+                aria-expanded="false">
+          ▸
+        </button>
+        <input id="find-input"
+               type="text"
+               placeholder="検索"
+               data-i18n-placeholder="find.inputPlaceholder"
+               aria-label="検索"
+               data-i18n-aria-label="find.inputAria"
+               spellcheck="false"
+               autocomplete="off">
+        <span id="find-count" aria-live="polite"></span>
+        <label class="find-flag"
+               title="大文字・小文字を区別 (Alt+C)"
+               data-i18n-title="find.caseTitle">
+          <input id="find-case" type="checkbox">
+          <span>Aa</span>
+        </label>
+        <label class="find-flag"
+               title="単語単位で検索 (Alt+W)"
+               data-i18n-title="find.wholeWordTitle">
+          <input id="find-whole" type="checkbox">
+          <span>ab</span>
+        </label>
+        <label class="find-flag"
+               title="正規表現を使用 (Alt+R)"
+               data-i18n-title="find.regexTitle">
+          <input id="find-regex" type="checkbox">
+          <span>.*</span>
+        </label>
+        <label class="find-flag"
+               title="大文字・小文字を保持 (Alt+P)"
+               data-i18n-title="find.preserveCaseTitle">
+          <input id="find-preserve" type="checkbox">
+          <span>AB</span>
+        </label>
+        <button id="find-prev"
+                class="find-button"
+                type="button"
+                title="前の一致 (Shift+Enter)"
+                data-i18n-title="find.prevTitle"
+                aria-label="前の一致"
+                data-i18n-aria-label="find.prevTitle">
+          ↑
+        </button>
+        <button id="find-next"
+                class="find-button"
+                type="button"
+                title="次の一致 (Enter)"
+                data-i18n-title="find.nextTitle"
+                aria-label="次の一致"
+                data-i18n-aria-label="find.nextTitle">
+          ↓
+        </button>
+        <button id="find-close"
+                class="find-button"
+                type="button"
+                title="検索を閉じる (Escape)"
+                data-i18n-title="find.closeTitle"
+                aria-label="検索を閉じる"
+                data-i18n-aria-label="find.closeTitle">
+          ×
+        </button>
+      </div>
+      <div id="find-replace-row" class="find-row find-replace-row" hidden>
+        <span class="find-indent" aria-hidden="true"></span>
+        <input id="find-replace-input"
+               type="text"
+               placeholder="置換"
+               data-i18n-placeholder="find.replacePlaceholder"
+               aria-label="置換"
+               data-i18n-aria-label="find.replaceAria"
+               spellcheck="false"
+               autocomplete="off">
+        <button id="replace-one"
+                class="find-action"
+                type="button"
+                title="現在の一致を置換 (Ctrl+Shift+1)"
+                data-i18n-title="find.replaceOneTitle"
+                data-i18n="find.replaceOne">
+          置換
+        </button>
+        <button id="replace-all"
+                class="find-action"
+                type="button"
+                title="すべて置換 (Ctrl+Alt+Enter)"
+                data-i18n-title="find.replaceAllTitle"
+                data-i18n="find.replaceAll">
+          すべて置換
+        </button>
+      </div>
+    </div>
+
     <main id="workspace">
-      <aside id="outline-pane" aria-label="Outline">
-        <div class="outline-header">Outline</div>
-        <nav id="outline-list" class="outline-list" aria-label="Document headings"></nav>
+      <aside id="outline-pane"
+             aria-label="アウトライン"
+             data-i18n-aria-label="outline.ariaLabel">
+        <div class="outline-header" data-i18n="outline.title">アウトライン</div>
+        <nav id="outline-list"
+             class="outline-list"
+             aria-label="文書の見出し"
+             data-i18n-aria-label="outline.headingAria"></nav>
       </aside>
 
       <div id="split" style="--split: 50%">
-        <section id="editor-pane" class="pane" aria-label="Markdown source">
+        <section id="editor-pane"
+                 class="pane"
+                 aria-label="Markdown ソース"
+                 data-i18n-aria-label="editor.ariaLabel">
           <div id="editor-host"></div>
         </section>
 
         <div id="divider"
              role="separator"
              aria-orientation="horizontal"
-             aria-label="Move the preview and source boundary"
+             aria-label="プレビューとソースの境界を移動"
+             data-i18n-aria-label="divider.ariaLabel"
              aria-valuemin="0"
              aria-valuemax="100"
              aria-valuenow="50"
-             aria-valuetext="50% from top"
+             aria-valuetext="上から 50%"
              tabindex="0"
-             title="Drag to move the preview/source line · Shift + Scroll · Double-click to swap">
+             title="ドラッグで境界を移動 · Shift + スクロール · ダブルクリックで入れ替え"
+             data-i18n-title="divider.title">
           <div class="divider-grip" aria-hidden="true">
             <span></span><span></span><span></span>
           </div>
         </div>
 
-        <section id="preview-pane" class="pane" aria-label="Markdown preview">
+        <section id="preview-pane"
+                 class="pane"
+                 aria-label="Markdown プレビュー"
+                 data-i18n-aria-label="preview.ariaLabel">
           <article id="preview" class="markdown-body"></article>
         </section>
       </div>
@@ -463,6 +611,8 @@ function getWebviewHtml(webview, mediaRoot, document) {
   <script nonce="${nonce}" src="${asset('vendor/purify.min.js')}"></script>
   <script nonce="${nonce}" src="${asset('vendor/highlightjs/highlight.min.js')}"></script>
   <script nonce="${nonce}" src="${asset('scrollSync.js')}"></script>
+  <script nonce="${nonce}" src="${asset('find.js')}"></script>
+  <script nonce="${nonce}" src="${asset('i18n.js')}"></script>
   <script nonce="${nonce}" src="${asset('main.js')}"></script>
 </body>
 </html>`;
